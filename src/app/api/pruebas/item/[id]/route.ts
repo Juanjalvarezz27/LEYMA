@@ -31,7 +31,8 @@ export async function PUT(
         categoriaVisual: body.categoriaVisual !== undefined ? body.categoriaVisual : undefined,
         subcategoriaVisual: body.subcategoriaVisual !== undefined ? body.subcategoriaVisual : undefined,
         subcategoriaId: body.subcategoriaId !== undefined ? body.subcategoriaId : undefined,
-        ordenVisual: body.ordenVisual !== undefined ? parseInt(body.ordenVisual) : undefined
+        ordenVisual: body.ordenVisual !== undefined ? parseInt(body.ordenVisual) : undefined,
+        activa: body.activa !== undefined ? body.activa : undefined
       }
     });
 

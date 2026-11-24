@@ -61,7 +61,26 @@ export async function seedUsuarios(prisma: PrismaClient) {
     },
   });
 
-  // 5. Asistente General (USUARIO)
+  // 5. Alvis M. Pineda G. (ADMIN)
+  await prisma.usuario.upsert({
+    where: { correo: 'alvis.pineda@gmail.com' },
+    update: {
+      nombre: 'M.Sc. Alvis M. Pineda G.',
+      mpps: '7368',
+      rolId: adminRol.id,
+    },
+    create: {
+      nombre: 'M.Sc. Alvis M. Pineda G.',
+      correo: 'alvis.pineda@gmail.com',
+      clave: claveHasheada,
+      mpps: '7368',
+      col: null,
+      rolId: adminRol.id,
+      activo: true,
+    },
+  });
+
+  // 6. Asistente General (USUARIO)
   await prisma.usuario.upsert({
     where: { correo: 'asistente@gmail.com' },
     update: {

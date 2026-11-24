@@ -74,27 +74,28 @@ export async function PUT(
 
 
     // =========================================================================
-    // NUEVA VALIDACIÓN: PREVENIR BORRADO DE PRUEBAS EN USO (Protección Foreing Key)
+    // GESTIÓN DE PRUEBAS ELIMINADAS O REMOVIDAS: PREVENIR ERROR DE FOREIGN KEY
     // =========================================================================
-    // Buscamos las pruebas que el usuario eliminó en el modal (las que NO están en idsMantener)
-    const pruebasAEliminar = await prisma.prueba.findMany({
+    // Buscamos las pruebas que no vienen en el formulario (las que no están en idsMantener)
+    const pruebasAEliminarOInactivar = await prisma.prueba.findMany({
       where: {
         subcategoriaId: id,
-        id: { notIn: idsMantener.length > 0 ? idsMantener : [''] } // Evita error si idsMantener está vacío
+        id: { notIn: idsMantener.length > 0 ? idsMantener : [''] }
       },
       include: {
-        detallesOrden: { take: 1 } // Solo necesitamos ver si tiene al menos 1 orden asociada
+        detallesOrden: { take: 1 }
       }
     });
 
-    // Filtramos las que ya tienen al menos un detalle de orden
-    const pruebasEnUso = pruebasAEliminar.filter(p => p.detallesOrden.length > 0);
+    // Las que tienen órdenes no se borran físicamente; se inhabilitan para no romper integridad
+    const pruebasEnUso = pruebasAEliminarOInactivar.filter(p => p.detallesOrden.length > 0);
+    const pruebasSinUso = pruebasAEliminarOInactivar.filter(p => p.detallesOrden.length === 0);
 
     if (pruebasEnUso.length > 0) {
-      const nombresBloqueados = pruebasEnUso.map(p => p.nombre).join(", ");
-      return NextResponse.json({ 
-        error: `No puedes borrar "${nombresBloqueados}" porque ya está registrada en el historial de órdenes de pacientes. Si no la ofreces más, inactiva la subcategoría completa.` 
-      }, { status: 400 });
+      await prisma.prueba.updateMany({
+        where: { id: { in: pruebasEnUso.map(p => p.id) } },
+        data: { activa: false }
+      });
     }
     // =========================================================================
 
@@ -124,8 +125,8 @@ export async function PUT(
         esPaquete: body.esPaquete,
         precioUSD: body.esPaquete ? parsePrecioSeguro(body.precioPaqueteUSD) : null,
         pruebas: {
-          // 1. Eliminamos las pruebas (Ya validamos que es seguro borrarlas)
-          deleteMany: { id: { notIn: idsMantener } },
+          // 1. Eliminamos físicamente solo las pruebas sin órdenes asociadas
+          deleteMany: { id: { in: pruebasSinUso.map(p => p.id) } },
           
           // 2. Creamos las pruebas nuevas agregadas
           create: pruebasNuevas.map((p: any) => ({

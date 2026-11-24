@@ -218,7 +218,7 @@ export default function PruebasPage() {
 
   const fetchExamenes = async () => {
     try {
-      const res = await fetch("/api/pruebas");
+      const res = await fetch("/api/pruebas?todos=true");
       const data = await res.json();
       setExamenes(data);
     } catch (error: any) {
@@ -452,7 +452,11 @@ export default function PruebasPage() {
       normalizeSearchString(p.categoria.nombre).includes(b) ||
       p.pruebas.some((prueba: any) => normalizeSearchString(prueba.codigo).includes(b) || normalizeSearchString(prueba.nombre).includes(b));
     const matchCategoria = filtroCategoria === "Todas" || p.categoria.nombre === filtroCategoria;
-    const matchEstado = filtroEstado === "Todos" ? true : filtroEstado === "Activas" ? p.activa === true : p.activa === false;
+    const matchEstado = filtroEstado === "Todos"
+      ? true
+      : filtroEstado === "Activas"
+        ? p.activa === true
+        : (p.activa === false || p.pruebas.some((prueba: any) => !prueba.activa));
     
     return matchBusqueda && matchCategoria && matchEstado;
   }).sort((a, b) => a.nombre.localeCompare(b.nombre));
@@ -683,7 +687,12 @@ export default function PruebasPage() {
                             </div>
                           ) : (
                             (() => {
-                              const pruebasOrdenadas = [...examen.pruebas].sort((a: any, b: any) => (a.ordenVisual || 0) - (b.ordenVisual || 0));
+                              const pruebasFiltradasEstado = filtroEstado === "Todos"
+                                ? examen.pruebas
+                                : filtroEstado === "Activas"
+                                  ? examen.pruebas.filter((p: any) => p.activa)
+                                  : examen.pruebas.filter((p: any) => !p.activa || !examen.activa);
+                              const pruebasOrdenadas = [...pruebasFiltradasEstado].sort((a: any, b: any) => (a.ordenVisual || 0) - (b.ordenVisual || 0));
                               const gruposPruebas = pruebasOrdenadas.reduce((acc: any, p: any) => {
                                 const cat = (p.categoriaVisual || "SIN CATEGORIA").trim().toUpperCase();
                                 const sub = (p.subcategoriaVisual || "SIN SUBCATEGORIA").trim().toUpperCase();

@@ -6,10 +6,13 @@ const gzip = promisify(gzipCallback);
 
 export const revalidate = 15;
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const { searchParams } = new URL(req.url);
+    const todos = searchParams.get("todos") === "true";
+
     const examenes = await prisma.subcategoriaPrueba.findMany({
-      where: { activa: true },
+      where: todos ? {} : { activa: true },
       select: {
         id: true,
         nombre: true,
@@ -18,7 +21,7 @@ export async function GET() {
         precioUSD: true,
         categoria: { select: { nombre: true } }, // Removido id: true por ser innecesario
         pruebas: {
-          where: { activa: true },
+          where: todos ? {} : { activa: true },
           orderBy: { ordenVisual: 'asc' },
           select: {
             id: true,

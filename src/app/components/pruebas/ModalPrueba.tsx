@@ -65,7 +65,7 @@ export default function ModalPrueba({ isOpen, onClose, onSave, pruebaEditar, cat
   // Computar listado unificado para el buscador
   const individualTestsMap = new Map();
   catalogoExamenes.forEach((sub: any) => {
-    (sub.pruebas || []).forEach((p: any) => {
+    (sub.pruebas || []).filter((p: any) => p.activa !== false).forEach((p: any) => {
       if (!individualTestsMap.has(p.codigo)) {
         individualTestsMap.set(p.codigo, {
           tipo: 'prueba',
@@ -121,7 +121,9 @@ export default function ModalPrueba({ isOpen, onClose, onSave, pruebaEditar, cat
         esPaquete: pruebaEditar.esPaquete || false,
         precioPaqueteUSD: pruebaEditar.precioUSD ? pruebaEditar.precioUSD.toString() : ""
       });
-      const pruebasOrdenadas = [...pruebaEditar.pruebas].sort((a: any, b: any) => (a.ordenVisual || 0) - (b.ordenVisual || 0));
+      const pruebasOrdenadas = [...pruebaEditar.pruebas]
+        .filter((p: any) => p.activa !== false)
+        .sort((a: any, b: any) => (a.ordenVisual || 0) - (b.ordenVisual || 0));
       
       const grouped = pruebasOrdenadas.reduce((acc: any, p: any) => {
         const cat = (p.categoriaVisual || "SIN CATEGORIA").trim().toUpperCase();

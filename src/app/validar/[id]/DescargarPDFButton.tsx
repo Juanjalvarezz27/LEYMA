@@ -5,12 +5,13 @@ import { useState } from "react";
 interface DescargarPDFButtonProps {
   ordenId: number;
   nombrePaciente: string;
+  version?: string;
 }
 
-export default function DescargarPDFButton({ ordenId, nombrePaciente }: DescargarPDFButtonProps) {
+export default function DescargarPDFButton({ ordenId, nombrePaciente, version }: DescargarPDFButtonProps) {
   const [mensaje, setMensaje] = useState<{ texto: string; ok: boolean } | null>(null);
 
-  const pdfUrl = `/api/resultados/pdf/${ordenId}`;
+  const pdfUrl = version ? `/api/resultados/pdf/${ordenId}?v=${version}` : `/api/resultados/pdf/${ordenId}`;
   const linkValidacion = typeof window !== "undefined"
     ? `${window.location.origin}/validar/${ordenId}`
     : `/validar/${ordenId}`;

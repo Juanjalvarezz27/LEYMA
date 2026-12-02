@@ -4,6 +4,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import QRCode from "qrcode";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import React from "react";
 import ReporteDocumentServer from "../../../../components/resultados/ReporteDocumentServer";
 
@@ -153,26 +154,44 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     // Versión de la plantilla para invalidar caché al actualizar layout u ordenamiento
     const PDF_TEMPLATE_VERSION = "v2";
-    const cacheKey = `${ordenId}-${orden.detalles.length}-${orden.fechaCreacion.getTime()}-${PDF_TEMPLATE_VERSION}`;
+    const contentHash = crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify({
+          v: PDF_TEMPLATE_VERSION,
+          id: orden.id,
+          fechaCreacion: orden.fechaCreacion.getTime(),
+          resultadosCompletados: orden.resultadosCompletados,
+          paciente: orden.paciente,
+          notasSubcategoria: orden.notasSubcategoria,
+          detalles: orden.detalles,
+        })
+      )
+      .digest("hex")
+      .slice(0, 16);
+    const cacheKey = `${ordenId}-${contentHash}`;
 
-    // ETag para evitar retransferencia si el cliente ya lo tiene en caché (304 Not Modified)
+    // ETag basado en el contenido real para evitar 304 con resultados desactualizados
     const etag = `W/"pdf-orden-${cacheKey}"`;
     if (request.headers.get("if-none-match") === etag) {
       return new NextResponse(null, { status: 304 });
     }
+
+    const buildPdfHeaders = (nombreArchivo: string, length: number) => ({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${nombreArchivo}"`,
+      "Content-Length": length.toString(),
+      // Revalidar siempre con el servidor para reflejar ediciones de resultados de inmediato
+      "Cache-Control": "private, no-cache, must-revalidate",
+      "ETag": etag,
+    });
 
     // Servir desde la memoria de la instancia serverless caliente (responde en 1ms sin tocar la CPU)
     if (pdfBufferCache.has(cacheKey)) {
       const cached = pdfBufferCache.get(cacheKey)!;
       return new NextResponse(Buffer.from(cached.buffer), {
         status: 200,
-        headers: {
-          "Content-Type": "application/pdf",
-          "Content-Disposition": `inline; filename="${cached.nombreArchivo}"`,
-          "Content-Length": cached.buffer.length.toString(),
-          "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
-          "ETag": etag,
-        },
+        headers: buildPdfHeaders(cached.nombreArchivo, cached.buffer.length),
       });
     }
 
@@ -233,14 +252,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     return new NextResponse(Buffer.from(uint8Buffer), {
       status: 200,
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `inline; filename="${nombreArchivo}"`,
-        "Content-Length": uint8Buffer.length.toString(),
-        // Permitir caché pública en CDN/Edge de Vercel por 7 días (evita invocar la función serverless y ahorra Fast Data Transfer)
-        "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
-        "ETag": etag,
-      },
+      headers: buildPdfHeaders(nombreArchivo, uint8Buffer.length),
     });
   } catch (error: any) {
     console.error("Error generando PDF en servidor:", error);

@@ -1,7 +1,10 @@
 import prisma from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import Image from "next/image";
+import crypto from "crypto";
 import DescargarPDFButton from "./DescargarPDFButton";
+
+export const dynamic = "force-dynamic";
 
 export default async function ValidarPage({ params }: { params: any }) {
   const resolvedParams = await params;
@@ -14,10 +17,12 @@ export default async function ValidarPage({ params }: { params: any }) {
     include: {
       paciente: true,
       creadoPor: true,
+      notasSubcategoria: true,
       detalles: {
         include: {
           resultado: {
             include: {
+              valores: { select: { valorIngresado: true } },
               procesadoPor: {
                 select: { id: true, nombre: true }
               }
@@ -54,6 +59,13 @@ export default async function ValidarPage({ params }: { params: any }) {
   const signersArray = Array.from(allSigners.values());
   const displaySigners = signersArray.length > 0 ? signersArray.join(" / ") : (orden.creadoPor?.nombre || "Bioanalista Titular");
   const labelBioanalista = signersArray.length > 1 ? "Bioanalistas Responsables" : "Bioanalista Responsable";
+
+  // Versión del PDF basada en el contenido actual para evitar caché vieja en navegadores móviles
+  const pdfVersion = crypto
+    .createHash("sha256")
+    .update(JSON.stringify({ detalles: orden.detalles, notas: orden.notasSubcategoria, paciente: orden.paciente }))
+    .digest("hex")
+    .slice(0, 12);
 
   return (
     <div className="min-h-screen bg-fondo flex flex-col items-center justify-center px-4 py-8 sm:py-12 font-sans text-texto-principal">
@@ -201,7 +213,7 @@ export default async function ValidarPage({ params }: { params: any }) {
                       Descarga tus resultados
                     </p>
                   </div>
-                  <DescargarPDFButton ordenId={orden.id} nombrePaciente={orden.paciente.nombreCompleto} />
+                  <DescargarPDFButton ordenId={orden.id} nombrePaciente={orden.paciente.nombreCompleto} version={pdfVersion} />
                 </div>
               </>
             )}

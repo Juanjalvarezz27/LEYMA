@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { PDFViewer, PDFDownloadLink, pdf } from "@react-pdf/renderer";
 import { toast } from "react-toastify";
 import QRCodeNode from "qrcode";
+import { blobToBase64 } from "@/lib/blobUtils";
 import ConstanciaPDF from "./ConstanciaPDF";
 
 export default function ModalConstancia({ orden, onClose }: { orden: any; onClose: () => void }) {
@@ -58,9 +59,8 @@ export default function ModalConstancia({ orden, onClose }: { orden: any; onClos
       // 1. Generar el Blob del PDF
       const blob = await pdf(<ConstanciaPDF orden={orden} wsQrCodeUrl={wsQrCodeUrl} />).toBlob();
 
-      // 2. Convertir a Base64
-      const buffer = await blob.arrayBuffer();
-      const base64String = Buffer.from(buffer).toString("base64");
+      // 2. Convertir a Base64 usando API nativa del navegador
+      const base64String = await blobToBase64(blob);
 
       // 3. Enviar al endpoint
       const mensaje = `Hola ${orden.paciente.nombreCompleto},\n\nAdjunto encontrarás la constancia solicitada en el Laboratorio LEYMA C.A.\n\n¡Cualquier consulta estamos a tu orden. Feliz día!`;
@@ -77,8 +77,8 @@ export default function ModalConstancia({ orden, onClose }: { orden: any; onClos
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Error al enviar el correo.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Error al enviar el correo.");
 
       toast.update(toastId, { render: "Correo enviado exitosamente", type: "success", isLoading: false, autoClose: 3000 });
     } catch (error: any) {

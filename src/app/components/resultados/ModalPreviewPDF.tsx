@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { fetchJSON } from "@/lib/fetchWithRetry";
+import { blobToBase64 } from "@/lib/blobUtils";
 import { X, Printer, MessageCircle, Mail } from "lucide-react";
 import { toast } from "react-toastify";
 import { PDFViewer, pdf } from "@react-pdf/renderer";
@@ -128,27 +129,30 @@ export default function ModalPreviewPDF({ orden, onClose, onContadorImpresion, o
         <ReporteDocument orden={orden} fechaImpresa={fechaImpresa} qrCodeUrl={qrCodeUrl} wsQrCodeUrl={wsQrCodeUrl} />
       ).toBlob();
 
-      // 2. Convertir a Base64
-      const buffer = await blob.arrayBuffer();
-      const base64String = Buffer.from(buffer).toString("base64");
+      // 2. Convertir a Base64 usando API nativa del navegador
+      const base64String = await blobToBase64(blob);
 
-      // 3. Enviar al endpoint
+      // 3. Enviar al endpoint sin reintentos para evitar envíos duplicados o bloqueos SMTP
       const link = `${window.location.origin}/validar/${orden.id}`;
       const mensaje = `Hola ${orden.paciente.nombreCompleto},\n\nAdjunto encontrarás tus resultados de laboratorio.\n\nTambién puedes verificarlos en línea en el siguiente enlace:\n${link}\n\n¡Cualquier consulta estamos a tu orden. Feliz día!`;
 
       const fileName = `Resultados_${orden.paciente.nombreCompleto.replace(/\s+/g, "_")}_#${orden.id}.pdf`;
 
-      await fetchJSON("/api/enviar-correo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: emailInput,
-          subject: `Resultados de Laboratorio LEYMA C.A. - Orden #${orden.id}`,
-          message: mensaje,
-          fileName,
-          pdfBase64: base64String,
-        }),
-      });
+      await fetchJSON(
+        "/api/enviar-correo",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: emailInput,
+            subject: `Resultados de Laboratorio LEYMA C.A. - Orden #${orden.id}`,
+            message: mensaje,
+            fileName,
+            pdfBase64: base64String,
+          }),
+        },
+        1
+      );
 
       toast.update(toastId, { render: "Correo enviado exitosamente", type: "success", isLoading: false, autoClose: 3000 });
     } catch (error: any) {

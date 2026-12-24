@@ -1,8 +1,8 @@
 import prisma from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import Image from "next/image";
-import crypto from "crypto";
 import DescargarPDFButton from "./DescargarPDFButton";
+import { calcularHashPdfOrden } from "@/lib/pdfVersion";
 
 export const dynamic = "force-dynamic";
 
@@ -12,24 +12,39 @@ export default async function ValidarPage({ params }: { params: any }) {
 
   if (isNaN(ordenId)) return notFound();
 
+  // Seleccionar solo campos necesarios sin traer contraseñas ni firmas Base64
   const orden = await prisma.orden.findUnique({
     where: { id: ordenId },
-    include: {
-      paciente: true,
-      creadoPor: true,
-      notasSubcategoria: true,
+    select: {
+      id: true,
+      fechaCreacion: true,
+      resultadosCompletados: true,
+      paciente: {
+        select: {
+          nombreCompleto: true,
+          cedula: true,
+          fechaNacimiento: true,
+          esBebe: true,
+          sexo: true,
+        },
+      },
+      creadoPor: { select: { nombre: true } },
+      notasSubcategoria: { select: { subcategoria: true, nota: true } },
       detalles: {
-        include: {
+        select: {
+          id: true,
+          cantidad: true,
           resultado: {
-            include: {
+            select: {
+              firmado: true,
+              observaciones: true,
+              valoresReferencia: true,
               valores: { select: { valorIngresado: true } },
-              procesadoPor: {
-                select: { id: true, nombre: true }
-              }
-            }
-          }
-        }
-      }
+              procesadoPor: { select: { id: true, nombre: true } },
+            },
+          },
+        },
+      },
     },
   });
 
@@ -50,7 +65,7 @@ export default async function ValidarPage({ params }: { params: any }) {
 
   const allSigners = new Map();
   if (orden.detalles) {
-    orden.detalles.forEach((det: any) => {
+    orden.detalles.forEach((det) => {
       if (det.resultado?.firmado && det.resultado?.procesadoPor) {
         allSigners.set(det.resultado.procesadoPor.id, det.resultado.procesadoPor.nombre);
       }
@@ -60,12 +75,8 @@ export default async function ValidarPage({ params }: { params: any }) {
   const displaySigners = signersArray.length > 0 ? signersArray.join(" / ") : (orden.creadoPor?.nombre || "Bioanalista Titular");
   const labelBioanalista = signersArray.length > 1 ? "Bioanalistas Responsables" : "Bioanalista Responsable";
 
-  // Versión del PDF basada en el contenido actual para evitar caché vieja en navegadores móviles
-  const pdfVersion = crypto
-    .createHash("sha256")
-    .update(JSON.stringify({ detalles: orden.detalles, notas: orden.notasSubcategoria, paciente: orden.paciente }))
-    .digest("hex")
-    .slice(0, 12);
+  // Hash compartido con el endpoint PDF para habilitar caché inmutable en CDN
+  const pdfVersion = calcularHashPdfOrden(orden);
 
   return (
     <div className="min-h-screen bg-fondo flex flex-col items-center justify-center px-4 py-8 sm:py-12 font-sans text-texto-principal">

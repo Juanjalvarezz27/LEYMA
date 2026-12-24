@@ -1,9 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "../../../lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-
-const gzip = promisify(gzipCallback);
 
 export const revalidate = 15; // Cache por 15 segundos
 
@@ -109,20 +105,10 @@ export async function GET() {
       cierreAnteriorPromise
     ]);
 
-    const payload = {
+    return NextResponse.json({
       ordenesPendientes,
       ordenesPendientesResultados,
       cierreAnterior
-    };
-
-    const compressed = await gzip(Buffer.from(JSON.stringify(payload), 'utf-8'));
-
-    return new NextResponse(compressed, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
     });
 
   } catch (error) {

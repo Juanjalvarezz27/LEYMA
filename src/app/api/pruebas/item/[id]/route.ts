@@ -1,27 +1,29 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import prisma from "@/lib/prisma";
 
 export async function PUT(
-  req: Request, 
+  req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await params; 
+    const { id } = await params;
     const body = await req.json();
-    
-    // Si solo enviamos el estado "activa" (Botón de inhabilitar)
+
+    // Actualización rápida de estado activo/inactivo
     if (body.activa !== undefined && Object.keys(body).length === 1) {
       const actualizado = await prisma.prueba.update({
         where: { id },
-        data: { activa: body.activa }
+        data: { activa: body.activa },
       });
+      revalidateTag("catalogo-pruebas", { expire: 0 });
       return NextResponse.json(actualizado);
     }
 
-    // Si enviamos los datos completos (Edición individual)
+    // Edición individual completa
     const actualizado = await prisma.prueba.update({
       where: { id },
-      data: { 
+      data: {
         codigo: body.codigo?.toUpperCase(),
         nombre: body.nombre?.toUpperCase(),
         precioUSD: body.precioUSD !== undefined ? parseFloat(body.precioUSD) : undefined,
@@ -32,12 +34,13 @@ export async function PUT(
         subcategoriaVisual: body.subcategoriaVisual !== undefined ? body.subcategoriaVisual : undefined,
         subcategoriaId: body.subcategoriaId !== undefined ? body.subcategoriaId : undefined,
         ordenVisual: body.ordenVisual !== undefined ? parseInt(body.ordenVisual) : undefined,
-        activa: body.activa !== undefined ? body.activa : undefined
-      }
+        activa: body.activa !== undefined ? body.activa : undefined,
+      },
     });
 
+    revalidateTag("catalogo-pruebas", { expire: 0 });
     return NextResponse.json(actualizado);
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al actualizar la prueba individual: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al actualizar la prueba individual: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

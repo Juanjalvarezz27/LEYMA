@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
-import { getCaracasTodayBounds, getCaracasBoundsForDate, formatToCaracasDateString, getCaracasDateString } from "../../../lib/dateUtils";
+import {
+  getCaracasTodayBounds,
+  getCaracasBoundsForDate,
+  formatToCaracasDateString,
+  getCaracasDateString,
+} from "../../../lib/dateUtils";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]/route";
-
-export const revalidate = 15;
 
 export async function GET(req: Request) {
   try {
@@ -17,7 +17,6 @@ export async function GET(req: Request) {
     const periodo = searchParams.get("periodo") || "HOY";
     const inicioStr = searchParams.get("inicio");
     const finStr = searchParams.get("fin");
-
     const cierreId = searchParams.get("cierreId");
 
     let fechaInicio: Date;
@@ -29,6 +28,7 @@ export async function GET(req: Request) {
     let tasaDelDiaFija: number | null = null;
     let observacionesCierre: string | null = null;
     let cierreEspecificoObj: any = null;
+    let ultimoCierre: { fechaCierre: Date } | null = null;
 
     if (cierreId) {
       const cierreEspecifico = await prisma.cierreCaja.findUnique({ where: { id: cierreId } });
@@ -46,39 +46,42 @@ export async function GET(req: Request) {
       tituloCaja = `Cierre (${inicioStr} al ${finStr})`;
       fechaTarget = inicioStr;
     } else {
-      const ultimoCierre = await prisma.cierreCaja.findFirst({
-        orderBy: { fechaCierre: 'desc' }
+      // Consultar el último cierre una sola vez y reutilizarlo en todo el handler
+      ultimoCierre = await prisma.cierreCaja.findFirst({
+        orderBy: { fechaCierre: "desc" },
+        select: { fechaCierre: true },
       });
-      
+
       oldestPendingOrder = await prisma.orden.findFirst({
         where: {
           estado: { nombre: { not: "ANULADA" } },
-          ...(ultimoCierre ? { fechaCreacion: { gt: ultimoCierre.fechaCierre } } : {})
+          ...(ultimoCierre ? { fechaCreacion: { gt: ultimoCierre.fechaCierre } } : {}),
         },
-        orderBy: { fechaCreacion: 'asc' }
+        select: { fechaCreacion: true, tasaBCV: true },
+        orderBy: { fechaCreacion: "asc" },
       });
 
       if (oldestPendingOrder) {
         let targetDate = new Date(oldestPendingOrder.fechaCreacion);
         if (ultimoCierre) {
-           const uCDateStr = formatToCaracasDateString(ultimoCierre.fechaCierre);
-           const targetDateStr = formatToCaracasDateString(targetDate);
-           if (targetDateStr <= uCDateStr) {
-               targetDate = new Date(ultimoCierre.fechaCierre);
-               targetDate.setDate(targetDate.getDate() + 1);
-           }
+          const uCDateStr = formatToCaracasDateString(ultimoCierre.fechaCierre);
+          const targetDateStr = formatToCaracasDateString(targetDate);
+          if (targetDateStr <= uCDateStr) {
+            targetDate = new Date(ultimoCierre.fechaCierre);
+            targetDate.setDate(targetDate.getDate() + 1);
+          }
         }
-        
+
         fechaTarget = formatToCaracasDateString(targetDate);
         const bounds = getCaracasBoundsForDate(fechaTarget);
-        
+
         fechaInicio = ultimoCierre ? ultimoCierre.fechaCierre : bounds.inicio;
         fechaFin = bounds.fin;
-        
+
         const todayString = getCaracasDateString();
         if (fechaTarget !== todayString && fechaTarget < todayString) {
           esAtrasado = true;
-          tituloCaja = `Cierre Atrasado`;
+          tituloCaja = "Cierre Atrasado";
         } else {
           tituloCaja = "Cierre de Hoy";
         }
@@ -86,63 +89,65 @@ export async function GET(req: Request) {
         const todayString = getCaracasDateString();
         fechaTarget = todayString;
         const bounds = getCaracasTodayBounds();
-        const ultimoCierre = await prisma.cierreCaja.findFirst({ orderBy: { fechaCierre: 'desc' } });
         fechaInicio = ultimoCierre ? ultimoCierre.fechaCierre : bounds.inicio;
         fechaFin = bounds.fin;
         tituloCaja = "Cierre de Hoy";
       }
     }
 
-    const cierreDeHoy = await prisma.cierreCaja.findFirst({
-      where: { fechaCierre: { gt: fechaInicio, lte: fechaFin } }
-    });
+    const orderTimeFilter: any = { lte: fechaFin };
+    if (cierreId) {
+      orderTimeFilter.gt = fechaInicio;
+    } else if (periodo === "CUSTOM" && inicioStr && finStr) {
+      orderTimeFilter.gte = fechaInicio;
+    } else if (ultimoCierre) {
+      orderTimeFilter.gt = fechaInicio;
+    } else {
+      orderTimeFilter.gte = fechaInicio;
+    }
+
+    // Ejecutar las 3 consultas principales en paralelo
+    const [cierreDeHoy, historialCierres, ordenes] = await Promise.all([
+      prisma.cierreCaja.findFirst({
+        where: { fechaCierre: { gt: fechaInicio, lte: fechaFin } },
+        select: { id: true, observaciones: true },
+      }),
+      prisma.cierreCaja.findMany({
+        orderBy: { fechaCierre: "desc" },
+        take: 30,
+        select: {
+          id: true,
+          fechaApertura: true,
+          fechaCierre: true,
+          totalCalculadoUSD: true,
+          totalCalculadoBS: true,
+          descuadreUSD: true,
+          tasaBCV: true,
+          observaciones: true,
+          realizadoPor: { select: { nombre: true } },
+        },
+      }),
+      prisma.orden.findMany({
+        where: {
+          fechaCreacion: orderTimeFilter,
+          estado: { nombre: { not: "ANULADA" } },
+        },
+        select: {
+          id: true,
+          totalUSD: true,
+          tasaBCV: true,
+          paciente: { select: { nombreCompleto: true, cedula: true } },
+          creadoPor: { select: { nombre: true } },
+          pagos: { select: { montoUSD: true, metodo: { select: { nombre: true } } } },
+        },
+        orderBy: { fechaCreacion: "desc" },
+      }),
+    ]);
+
     const yaCerroHoy = !!cierreDeHoy;
     if (cierreDeHoy && !observacionesCierre) {
       observacionesCierre = cierreDeHoy.observaciones;
     }
-
-    const historialCierres = await prisma.cierreCaja.findMany({
-      orderBy: { fechaCierre: 'desc' },
-      take: 30,
-      select: {
-        id: true,
-        fechaApertura: true,
-        fechaCierre: true,
-        totalCalculadoUSD: true,
-        totalCalculadoBS: true,
-        descuadreUSD: true,
-        tasaBCV: true,
-        observaciones: true,
-        realizadoPor: { select: { nombre: true } }
-      }
-    });
-
-    let orderTimeFilter: any = { lte: fechaFin };
-    if (cierreId) {
-        orderTimeFilter.gt = fechaInicio;
-    } else if (periodo === "CUSTOM" && inicioStr && finStr) {
-        orderTimeFilter.gte = fechaInicio;
-    } else {
-        const ultimoCierre = await prisma.cierreCaja.findFirst({ orderBy: { fechaCierre: 'desc' } });
-        if (ultimoCierre) orderTimeFilter.gt = fechaInicio;
-        else orderTimeFilter.gte = fechaInicio;
-    }
-
-    const ordenes = await prisma.orden.findMany({
-      where: {
-        fechaCreacion: orderTimeFilter,
-        estado: { nombre: { not: "ANULADA" } }
-      },
-      select: {
-        id: true,
-        totalUSD: true,
-        tasaBCV: true,
-        paciente: { select: { nombreCompleto: true, cedula: true } },
-        creadoPor: { select: { nombre: true } },
-        pagos: { select: { montoUSD: true, metodo: { select: { nombre: true } } } }
-      },
-      orderBy: { fechaCreacion: 'desc' }
-    });
 
     let tasaDelDia = tasaBCV;
     if (tasaDelDiaFija !== null) {
@@ -153,37 +158,31 @@ export async function GET(req: Request) {
       tasaDelDia = ordenes[ordenes.length - 1].tasaBCV;
     }
 
-    const metodosMap: Record<string, { ingresosUSD: number, ingresosBS: number }> = {};
+    const metodosMap: Record<string, { ingresosUSD: number; ingresosBS: number }> = {};
     let totalCuentasPorCobrarUSD = 0;
     let totalCuentasPorCobrarBS = 0;
 
-    ordenes.forEach(o => {
+    ordenes.forEach((o) => {
       const montoOrdenUSD = Number(o.totalUSD) || 0;
-      const montoOrdenBS = montoOrdenUSD * tasaDelDia;
-
       let pagosDeLaOrdenUSD = 0;
-      let pagosDeLaOrdenBS = 0;
 
       if (o.pagos && o.pagos.length > 0) {
-        o.pagos.forEach(p => {
+        o.pagos.forEach((p) => {
           const m = p.metodo.nombre;
           if (!metodosMap[m]) metodosMap[m] = { ingresosUSD: 0, ingresosBS: 0 };
-          
+
           const valorIngresoUSD = Number(p.montoUSD) || 0;
           const valorIngresoBS = valorIngresoUSD * tasaDelDia;
 
           metodosMap[m].ingresosUSD += valorIngresoUSD;
           metodosMap[m].ingresosBS += valorIngresoBS;
-
           pagosDeLaOrdenUSD += valorIngresoUSD;
-          pagosDeLaOrdenBS += valorIngresoBS;
         });
       }
 
-      // Por cobrar es lo que falta por pagar de la orden, forzando 2 decimales
       const faltanteUSD = Number(Math.max(0, montoOrdenUSD - pagosDeLaOrdenUSD).toFixed(2));
       const faltanteBS = Number((faltanteUSD * tasaDelDia).toFixed(2));
-      
+
       totalCuentasPorCobrarUSD = Number((totalCuentasPorCobrarUSD + faltanteUSD).toFixed(2));
       totalCuentasPorCobrarBS = Number((totalCuentasPorCobrarBS + faltanteBS).toFixed(2));
     });
@@ -193,15 +192,15 @@ export async function GET(req: Request) {
     const desglosesCaja = Object.entries(metodosMap).map(([nombre, valores]) => {
       totalCajaUSD += valores.ingresosUSD;
       totalCajaBS += valores.ingresosBS;
-      return { 
-        nombre, 
-        ingresosUSD: valores.ingresosUSD, 
+      return {
+        nombre,
+        ingresosUSD: valores.ingresosUSD,
         ingresosBS: valores.ingresosBS,
-        netoUSD: valores.ingresosUSD 
+        netoUSD: valores.ingresosUSD,
       };
     });
 
-    const payload = {
+    return NextResponse.json({
       tituloCaja,
       fechaTarget,
       esAtrasado,
@@ -215,16 +214,15 @@ export async function GET(req: Request) {
         cuentasPorCobrarUSD: totalCuentasPorCobrarUSD,
         cuentasPorCobrarBS: totalCuentasPorCobrarBS,
         pacientesAtendidos: ordenes.length,
-        // Valores históricos si es un cierre ya guardado
         totalCalculadoUSD: cierreEspecificoObj?.totalCalculadoUSD ?? null,
         totalCalculadoBS: cierreEspecificoObj?.totalCalculadoBS ?? null,
         totalDeclaradoUSD: cierreEspecificoObj?.totalDeclaradoUSD ?? null,
         totalDeclaradoBS: cierreEspecificoObj?.totalDeclaradoBS ?? null,
         descuadreUSD: cierreEspecificoObj?.descuadreUSD ?? null,
-        descuadreBS: cierreEspecificoObj?.descuadreBS ?? null
+        descuadreBS: cierreEspecificoObj?.descuadreBS ?? null,
       },
       desglosesCaja,
-      flujoPacientes: ordenes.map(o => {
+      flujoPacientes: ordenes.map((o) => {
         const totalU = Number(o.totalUSD) || 0;
         return {
           ordenId: o.id,
@@ -232,49 +230,39 @@ export async function GET(req: Request) {
           paciente: o.paciente.nombreCompleto,
           totalUSD: totalU,
           totalBS: totalU * tasaDelDia,
-          estadoPago: (o.pagos && o.pagos.length > 0) ? "PAGADO" : "PENDIENTE",
+          estadoPago: o.pagos && o.pagos.length > 0 ? "PAGADO" : "PENDIENTE",
           registradoPor: o.creadoPor.nombre,
-          metodoUsado: (o.pagos && o.pagos.length > 0) ? o.pagos[0].metodo.nombre : "NINGUNO"
+          metodoUsado: o.pagos && o.pagos.length > 0 ? o.pagos[0].metodo.nombre : "NINGUNO",
         };
-      })
-    };
-
-    const compressed = await gzip(Buffer.from(JSON.stringify(payload), 'utf-8'));
-    return new NextResponse(compressed, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
+      }),
     });
-
   } catch (error: any) {
-    return NextResponse.json({ error: `Error interno: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error interno: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !session.user?.email) {
+    const usuarioId = (session?.user as { id?: string } | undefined)?.id;
+    if (!usuarioId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
-
-    const usuarioSesion = await prisma.usuario.findUnique({ where: { correo: session.user.email } });
-    if (!usuarioSesion) {
-      return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
     }
 
     const body = await req.json();
     const { totalCalculadoUSD, totalCalculadoBS, totalDeclaradoUSD, totalDeclaradoBS, observaciones, tasaBCV, desglose } = body;
-    
-    const ultimoCierre = await prisma.cierreCaja.findFirst({ orderBy: { fechaCierre: 'desc' } });
+
+    const ultimoCierre = await prisma.cierreCaja.findFirst({
+      orderBy: { fechaCierre: "desc" },
+      select: { fechaCierre: true },
+    });
     const oldestPendingOrder = await prisma.orden.findFirst({
       where: {
         estado: { nombre: { not: "ANULADA" } },
-        ...(ultimoCierre ? { fechaCreacion: { gt: ultimoCierre.fechaCierre } } : {})
+        ...(ultimoCierre ? { fechaCreacion: { gt: ultimoCierre.fechaCierre } } : {}),
       },
-      orderBy: { fechaCreacion: 'asc' }
+      select: { fechaCreacion: true },
+      orderBy: { fechaCreacion: "asc" },
     });
 
     let fechaInicioBounds: Date;
@@ -283,12 +271,12 @@ export async function POST(req: Request) {
     if (oldestPendingOrder) {
       let targetDate = new Date(oldestPendingOrder.fechaCreacion);
       if (ultimoCierre) {
-           const uCDateStr = formatToCaracasDateString(ultimoCierre.fechaCierre);
-           const targetDateStr = formatToCaracasDateString(targetDate);
-           if (targetDateStr <= uCDateStr) {
-               targetDate = new Date(ultimoCierre.fechaCierre);
-               targetDate.setDate(targetDate.getDate() + 1);
-           }
+        const uCDateStr = formatToCaracasDateString(ultimoCierre.fechaCierre);
+        const targetDateStr = formatToCaracasDateString(targetDate);
+        if (targetDateStr <= uCDateStr) {
+          targetDate = new Date(ultimoCierre.fechaCierre);
+          targetDate.setDate(targetDate.getDate() + 1);
+        }
       }
       const dateString = formatToCaracasDateString(targetDate);
       const bounds = getCaracasBoundsForDate(dateString);
@@ -301,7 +289,8 @@ export async function POST(req: Request) {
     }
 
     const cierreExistente = await prisma.cierreCaja.findFirst({
-      where: { fechaCierre: { gte: fechaInicioBounds, lte: fechaFinBounds } }
+      where: { fechaCierre: { gte: fechaInicioBounds, lte: fechaFinBounds } },
+      select: { id: true },
     });
 
     if (cierreExistente) {
@@ -317,7 +306,7 @@ export async function POST(req: Request) {
 
     const nuevoCierre = await prisma.cierreCaja.create({
       data: {
-        usuarioId: usuarioSesion.id,
+        usuarioId,
         fechaApertura,
         fechaCierre,
         totalCalculadoUSD: Number(parseFloat(totalCalculadoUSD).toFixed(2)),
@@ -328,13 +317,13 @@ export async function POST(req: Request) {
         descuadreBS,
         tasaBCV: parseFloat(tasaBCV),
         observaciones,
-        desgloseMetodos: JSON.stringify(desglose)
-      }
+        desgloseMetodos: JSON.stringify(desglose),
+      },
     });
 
     return NextResponse.json({ success: true, cierre: nuevoCierre });
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al cerrar caja: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al cerrar caja: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
@@ -353,11 +342,11 @@ export async function DELETE(req: Request) {
     }
 
     await prisma.cierreCaja.delete({
-      where: { id }
+      where: { id },
     });
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al anular cierre: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al anular cierre: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

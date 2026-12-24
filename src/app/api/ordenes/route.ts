@@ -9,15 +9,12 @@ const parseId = (id: any) => isNaN(Number(id)) ? id : Number(id);
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
+    const usuarioId = (session?.user as { id?: string } | undefined)?.id;
 
-    if (!session || !session.user?.email) {
+    if (!usuarioId) {
       return NextResponse.json({ error: "No autorizado. Inicie sesión." }, { status: 401 });
     }
 
-    const usuarioSesion = await prisma.usuario.findUnique({ where: { correo: session.user.email } });
-    if (!usuarioSesion) return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
-
-    const usuarioId = usuarioSesion.id;
     const body = await req.json();
 
     if (!body.pacienteId) {

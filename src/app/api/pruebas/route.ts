@@ -1,17 +1,11 @@
 import { NextResponse } from "next/server";
+import { unstable_cache, revalidateTag } from "next/cache";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
-export const revalidate = 15;
-
-export async function GET(req: Request) {
-  try {
-    const { searchParams } = new URL(req.url);
-    const todos = searchParams.get("todos") === "true";
-
-    const examenes = await prisma.subcategoriaPrueba.findMany({
+// Consulta cacheada del catálogo de pruebas e invalidada al editar en admin
+const getCatalogoPruebas = unstable_cache(
+  async (todos: boolean) => {
+    return prisma.subcategoriaPrueba.findMany({
       where: todos ? {} : { activa: true },
       select: {
         id: true,
@@ -19,10 +13,10 @@ export async function GET(req: Request) {
         activa: true,
         esPaquete: true,
         precioUSD: true,
-        categoria: { select: { nombre: true } }, // Removido id: true por ser innecesario
+        categoria: { select: { nombre: true } },
         pruebas: {
           where: todos ? {} : { activa: true },
-          orderBy: { ordenVisual: 'asc' },
+          orderBy: { ordenVisual: "asc" },
           select: {
             id: true,
             codigo: true,
@@ -34,48 +28,52 @@ export async function GET(req: Request) {
             valoresReferencia: true,
             opcionesPredefinidas: true,
             categoriaVisual: true,
-            subcategoriaVisual: true
-          }
-        }
+            subcategoriaVisual: true,
+          },
+        },
       },
-      orderBy: { nombre: 'asc' },
+      orderBy: { nombre: "asc" },
     });
+  },
+  ["catalogo-pruebas"],
+  { revalidate: 3600, tags: ["catalogo-pruebas"] }
+);
 
-    // Compresión nativa con zlib para evitar el masivo "Fast Origin Transfer"
-    const jsonString = JSON.stringify(examenes);
-    const compressedBuffer = await gzip(Buffer.from(jsonString, 'utf-8'));
+export async function GET(req: Request) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const todos = searchParams.get("todos") === "true";
 
-    const response = new NextResponse(compressedBuffer, {
+    const examenes = await getCatalogoPruebas(todos);
+
+    return NextResponse.json(examenes, {
       status: 200,
       headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip',
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-        'Pragma': 'no-cache',
-        'Expires': '0'
-      }
+        "Cache-Control": "private, no-cache",
+      },
     });
-
-    return response;
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al cargar el catálogo: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al cargar el catálogo: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    
-    // 1. Validar duplicados dentro del mismo formulario
+
+    // Validar duplicados dentro del mismo formulario
     const codigos = body.pruebas.map((p: any) => p.codigo.toUpperCase());
     const duplicadosEnForm = codigos.filter((item: string, index: number) => codigos.indexOf(item) !== index);
     if (duplicadosEnForm.length > 0) {
       const repetidos = Array.from(new Set(duplicadosEnForm)).join(", ");
-      return NextResponse.json({ error: `Has repetido códigos en la lista (${repetidos}). Cada código debe ser único en la misma estructura.` }, { status: 400 });
+      return NextResponse.json(
+        { error: `Has repetido códigos en la lista (${repetidos}). Cada código debe ser único en la misma estructura.` },
+        { status: 400 }
+      );
     }
 
     const pruebasExistentes = await prisma.prueba.findMany({
-      where: { codigo: { in: codigos } }
+      where: { codigo: { in: codigos } },
     });
 
     if (pruebasExistentes.length > 0) {
@@ -92,18 +90,21 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Validar que el nombre del paquete/perfil no exista ya
+    // Validar que el nombre del paquete o subcategoría no exista ya
     const subcatExistente = await prisma.subcategoriaPrueba.findFirst({
-      where: { nombre: body.subcategoria.toUpperCase() }
+      where: { nombre: body.subcategoria.toUpperCase() },
     });
     if (subcatExistente) {
-      return NextResponse.json({ error: `El perfil, paquete o subcategoría con el nombre "${body.subcategoria.toUpperCase()}" ya existe en el sistema.` }, { status: 400 });
+      return NextResponse.json(
+        { error: `El perfil, paquete o subcategoría con el nombre "${body.subcategoria.toUpperCase()}" ya existe en el sistema.` },
+        { status: 400 }
+      );
     }
 
     const categoria = await prisma.categoriaPrueba.upsert({
       where: { nombre: body.categoria.toUpperCase() },
       update: {},
-      create: { nombre: body.categoria.toUpperCase() }
+      create: { nombre: body.categoria.toUpperCase() },
     });
 
     const nuevaSubcategoria = await prisma.subcategoriaPrueba.create({
@@ -124,17 +125,18 @@ export async function POST(req: Request) {
             activa: true,
             ordenVisual: index + 1,
             categoriaVisual: p.categoriaVisual || null,
-            subcategoriaVisual: p.subcategoriaVisual || null
-          }))
-        }
+            subcategoriaVisual: p.subcategoriaVisual || null,
+          })),
+        },
       },
-      include: { categoria: true, pruebas: true }
+      include: { categoria: true, pruebas: true },
     });
-    
+
+    revalidateTag("catalogo-pruebas", { expire: 0 });
     return NextResponse.json(nuevaSubcategoria);
   } catch (error: any) {
     console.error("Error en POST /api/pruebas:", error);
-    if (error.code === 'P2002') {
+    if (error.code === "P2002") {
       const target = error.meta?.target || "un campo";
       return NextResponse.json({ error: `Error: Ya existe un registro con ese nombre o código (${target}).` }, { status: 400 });
     }

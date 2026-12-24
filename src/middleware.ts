@@ -35,12 +35,6 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    /*
-     * Excluir llamadas de API, archivos estáticos (_next/static),
-     * optimización de imágenes (_next/image), favicon, 
-     * y cualquier archivo con extensión (.png, .css, etc)
-     */
-    "/((?!api|_next/static|_next/image|favicon.ico|.*\\..*).*)",
-  ],
+  // Ejecutar middleware únicamente en login y rutas protegidas del panel
+  matcher: ["/", "/home/:path*"],
 };

@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
 // Obtener todos los paquetes con sus insumos
 export async function GET() {
@@ -16,17 +13,11 @@ export async function GET() {
       },
       orderBy: { nombre: "asc" },
     });
-    
-    const compressedData = await gzip(Buffer.from(JSON.stringify(paquetes), 'utf-8'));
-    return new NextResponse(compressedData, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
-    });
+
+    return NextResponse.json(paquetes);
   } catch (error: any) {
     console.error("Error al obtener paquetes de insumos:", error);
-    return NextResponse.json({ error: `Error al obtener paquetes: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al obtener paquetes: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
@@ -69,7 +60,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error("Error al crear paquete de insumos:", error);
     if (error.code === "P2002") {
-      return NextResponse.json({ error: `Ya existe un paquete con ese nombre: ${error?.message || 'Desconocido'}` }, { status: 400 });
+      return NextResponse.json({ error: `Ya existe un paquete con ese nombre: ${error?.message || "Desconocido"}` }, { status: 400 });
     }
     return NextResponse.json({ error: "Error al crear el paquete" }, { status: 500 });
   }

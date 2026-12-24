@@ -4,9 +4,9 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import QRCode from "qrcode";
 import path from "path";
 import fs from "fs";
-import crypto from "crypto";
 import React from "react";
 import ReporteDocumentServer from "../../../../components/resultados/ReporteDocumentServer";
+import { calcularHashPdfOrden } from "@/lib/pdfVersion";
 
 // Caché en memoria de buffers para responder en 1ms en peticiones repetidas a la misma instancia
 const pdfBufferCache = new Map<string, { buffer: Uint8Array; nombreArchivo: string }>();
@@ -152,24 +152,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         timeZone: "America/Caracas"
       });
 
-    // Versión de la plantilla para invalidar caché al actualizar layout u ordenamiento
-    const PDF_TEMPLATE_VERSION = "v2";
-    const contentHash = crypto
-      .createHash("sha256")
-      .update(
-        JSON.stringify({
-          v: PDF_TEMPLATE_VERSION,
-          id: orden.id,
-          fechaCreacion: orden.fechaCreacion.getTime(),
-          resultadosCompletados: orden.resultadosCompletados,
-          paciente: orden.paciente,
-          notasSubcategoria: orden.notasSubcategoria,
-          detalles: orden.detalles,
-        })
-      )
-      .digest("hex")
-      .slice(0, 16);
+    const contentHash = calcularHashPdfOrden(orden);
     const cacheKey = `${ordenId}-${contentHash}`;
+    const versionParam = new URL(request.url).searchParams.get("v");
+    const esVersionInmutable = versionParam === contentHash;
 
     // ETag basado en el contenido real para evitar 304 con resultados desactualizados
     const etag = `W/"pdf-orden-${cacheKey}"`;
@@ -177,12 +163,16 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return new NextResponse(null, { status: 304 });
     }
 
+    // Cachear en CDN solo cuando la URL incluye el hash exacto del contenido actual
+    const cacheControl = esVersionInmutable
+      ? "public, max-age=31536000, s-maxage=86400, immutable"
+      : "private, no-cache, must-revalidate";
+
     const buildPdfHeaders = (nombreArchivo: string, length: number) => ({
       "Content-Type": "application/pdf",
       "Content-Disposition": `inline; filename="${nombreArchivo}"`,
       "Content-Length": length.toString(),
-      // Revalidar siempre con el servidor para reflejar ediciones de resultados de inmediato
-      "Cache-Control": "private, no-cache, must-revalidate",
+      "Cache-Control": cacheControl,
       "ETag": etag,
     });
 

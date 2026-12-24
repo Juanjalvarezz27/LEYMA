@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
-
-export const revalidate = 15;
 
 export async function GET(req: Request) {
   try {
@@ -155,16 +150,7 @@ export async function GET(req: Request) {
       };
     });
 
-    const payload = Buffer.from(JSON.stringify(ordenesConStatus));
-    const compressed = await gzip(payload);
-
-    return new NextResponse(compressed, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip',
-      }
-    });
+    return NextResponse.json(ordenesConStatus);
   } catch (error: any) {
     console.error("Error al obtener lista de resultados:", error);
     return NextResponse.json({ error: `Error interno al cargar la lista: ${error?.message || 'Desconocido'}` }, { status: 500 });

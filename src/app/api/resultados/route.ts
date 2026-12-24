@@ -6,15 +6,13 @@ import { authOptions } from "../../../app/api/auth/[...nextauth]/route";
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session || !session.user?.email) {
+    const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
+    if (!session?.user?.email || !sessionUserId) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
 
-    const usuarioSesion = await prisma.usuario.findUnique({ where: { correo: session.user.email } });
-    if (!usuarioSesion) return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
-
     const body = await req.json();
-    const { ordenId, resultados, accion, pin, bioanalistaId, notasSubcategoria } = body; 
+    const { ordenId, resultados, accion, pin, bioanalistaId, notasSubcategoria } = body;
 
     if (!ordenId || !resultados || resultados.length === 0) {
       return NextResponse.json({ error: "Datos incompletos" }, { status: 400 });
@@ -22,18 +20,18 @@ export async function POST(req: Request) {
 
     const ordenExistente = await prisma.orden.findUnique({
       where: { id: ordenId },
-      include: { paciente: true }
+      select: { id: true, pacienteId: true },
     });
 
     if (!ordenExistente) {
       throw new Error("Orden inválida: La orden no existe en el sistema.");
     }
 
-    if (!ordenExistente.pacienteId || !ordenExistente.paciente) {
+    if (!ordenExistente.pacienteId) {
       throw new Error("Orden inválida: Falta relación crítica con el paciente.");
     }
 
-    let validadorId = usuarioSesion.id;
+    let validadorId = sessionUserId;
     let validacionActiva = false;
 
     if (accion === "EDITAR") {
@@ -44,155 +42,186 @@ export async function POST(req: Request) {
       validacionActiva = true;
     } else if (accion === "FIRMAR") {
       if (!pin || !bioanalistaId) return NextResponse.json({ error: "Faltan credenciales de validación." }, { status: 400 });
-      
-      const bioanalista = await prisma.usuario.findFirst({ 
-        where: { id: bioanalistaId, pinFirma: pin, activo: true } 
+
+      const bioanalista = await prisma.usuario.findFirst({
+        where: { id: bioanalistaId, pinFirma: pin, activo: true },
+        select: { id: true },
       });
-      
+
       if (!bioanalista) return NextResponse.json({ error: "PIN incorrecto para la bioanalista seleccionada." }, { status: 403 });
-      
+
       validadorId = bioanalista.id;
       validacionActiva = true;
     }
 
-    await prisma.$transaction(async (tx) => {
-      // Optimizacion: buscar todos los resultados actuales de una sola vez
-      const detalleIds = resultados.map((r: any) => r.detalleOrdenId);
-      const existingResultsList = await tx.resultadoPrueba.findMany({
-        where: { detalleOrdenId: { in: detalleIds } }
-      });
-      const existingResultsMap = new Map(existingResultsList.map(r => [r.detalleOrdenId, r]));
-
-      for (const res of resultados) {
-        const currentRes = existingResultsMap.get(res.detalleOrdenId);
-        
-        // Si ya está firmado por completo y no es edición, NO LO TOCAMOS
-        if (currentRes?.firmado && accion !== "EDITAR") continue;
-
-        // Determinamos si ESTE examen específico debe ser firmado en esta pasada
-        // Si es edición, permitiremos que todos los enviados se guarden sin cambiar las firmas originales
-        const debeFirmarEste = validacionActiva && (res.marcadoParaFirma || accion === "EDITAR");
-
-        const nextUsuarioId = accion === "EDITAR" ? (currentRes?.usuarioId || usuarioSesion.id) : (debeFirmarEste ? validadorId : (currentRes?.usuarioId || usuarioSesion.id));
-        const nextFirmado = accion === "EDITAR" ? (currentRes?.firmado ?? true) : (debeFirmarEste ? true : (currentRes?.firmado || false));
-        const nextFecha = accion === "EDITAR" ? (currentRes?.fechaProcesado || new Date()) : (debeFirmarEste ? new Date() : (currentRes?.fechaProcesado || new Date()));
-
-        // UPSERT DEL ENCABEZADO (ResultadoPrueba)
-        const resPrueba = await tx.resultadoPrueba.upsert({
-          where: { detalleOrdenId: res.detalleOrdenId },
-          update: {
-            observaciones: res.observaciones || null,
-            valoresReferencia: res.valoresReferencia || null,
-            usuarioId: nextUsuarioId,
-            firmado: nextFirmado,
-            fechaProcesado: nextFecha,
+    await prisma.$transaction(
+      async (tx) => {
+        // Precargar resultados y sus valores existentes en una sola consulta para evitar N+1
+        const detalleIds = resultados.map((r: any) => r.detalleOrdenId);
+        const existingResultsList = await tx.resultadoPrueba.findMany({
+          where: { detalleOrdenId: { in: detalleIds } },
+          include: {
+            valores: { select: { id: true, pruebaId: true, valorIngresado: true } },
           },
-          create: {
-            detalleOrdenId: res.detalleOrdenId,
-            usuarioId: nextUsuarioId,
-            firmado: nextFirmado,
-            observaciones: res.observaciones || null,
-            valoresReferencia: res.valoresReferencia || null,
-            fechaProcesado: nextFecha,
-          }
         });
+        const existingResultsMap = new Map(existingResultsList.map((r) => [r.detalleOrdenId, r]));
 
-        // OPTIMIZACIÓN: Prevenir Dead Tuples y Bloat
-        // Buscamos los valores que ya existen para este resultado
-        const existingValores = await tx.valorResultado.findMany({
-          where: { resultadoId: resPrueba.id }
-        });
-        
-        // Agrupamos los IDs existentes por pruebaId para manejar múltiples valores del mismo parámetro (ej. con el botón +)
-        const existingValoresByPrueba = new Map<string, string[]>();
-        for (const ev of existingValores) {
-          if (!existingValoresByPrueba.has(ev.pruebaId)) {
-            existingValoresByPrueba.set(ev.pruebaId, []);
-          }
-          existingValoresByPrueba.get(ev.pruebaId)!.push(ev.id);
-        }
+        const valoresACrear: Array<{ resultadoId: string; pruebaId: string; valorIngresado: string }> = [];
+        const valoresAActualizar: Array<{ id: string; valorIngresado: string }> = [];
+        const idsAEliminar: string[] = [];
 
-        // Iteramos los valores que vienen del frontend y actualizamos o creamos uno por uno.
-        // Esto permite a PostgreSQL hacer un HOT (Heap-Only-Tuple) update, sin afectar los índices,
-        // lo que ahorra un masivo espacio de disco en comparación al deleteMany + create de antes.
-        for (const v of res.valores) {
-          const idsForPrueba = existingValoresByPrueba.get(v.pruebaId);
-          let valorId = null;
-          
-          if (idsForPrueba && idsForPrueba.length > 0) {
-             valorId = idsForPrueba.shift(); // Tomamos el primer ID disponible y lo quitamos del array
-          }
+        for (const res of resultados) {
+          const currentRes = existingResultsMap.get(res.detalleOrdenId);
 
-          if (valorId) {
-             await tx.valorResultado.update({
-               where: { id: valorId },
-               data: { valorIngresado: v.valorIngresado }
-             });
+          // Omitir exámenes ya firmados cuando no se está en modo edición
+          if (currentRes?.firmado && accion !== "EDITAR") continue;
+
+          const debeFirmarEste = validacionActiva && (res.marcadoParaFirma || accion === "EDITAR");
+          const nextUsuarioId =
+            accion === "EDITAR"
+              ? currentRes?.usuarioId || sessionUserId
+              : debeFirmarEste
+                ? validadorId
+                : currentRes?.usuarioId || sessionUserId;
+          const nextFirmado =
+            accion === "EDITAR" ? (currentRes?.firmado ?? true) : debeFirmarEste ? true : currentRes?.firmado || false;
+          const nextFecha =
+            accion === "EDITAR"
+              ? currentRes?.fechaProcesado || new Date()
+              : debeFirmarEste
+                ? new Date()
+                : currentRes?.fechaProcesado || new Date();
+          const nextObs = res.observaciones || null;
+          const nextRef = res.valoresReferencia || null;
+
+          let resultadoId: string;
+          if (currentRes) {
+            resultadoId = currentRes.id;
+            const headerCambio =
+              currentRes.observaciones !== nextObs ||
+              currentRes.valoresReferencia !== nextRef ||
+              currentRes.usuarioId !== nextUsuarioId ||
+              currentRes.firmado !== nextFirmado;
+
+            if (headerCambio) {
+              await tx.resultadoPrueba.update({
+                where: { id: currentRes.id },
+                data: {
+                  observaciones: nextObs,
+                  valoresReferencia: nextRef,
+                  usuarioId: nextUsuarioId,
+                  firmado: nextFirmado,
+                  fechaProcesado: nextFecha,
+                },
+              });
+            }
           } else {
-             await tx.valorResultado.create({
-               data: {
-                 resultadoId: resPrueba.id,
-                 pruebaId: v.pruebaId,
-                 valorIngresado: v.valorIngresado
-               }
-             });
-          }
-        }
-        
-        // Eliminamos los valores sobrantes (si el usuario quitó resultados con el botón -)
-        const idsToDelete: string[] = [];
-        for (const ids of existingValoresByPrueba.values()) {
-           idsToDelete.push(...ids);
-        }
-        
-        if (idsToDelete.length > 0) {
-           await tx.valorResultado.deleteMany({
-             where: { id: { in: idsToDelete } }
-           });
-        }
-      }
-
-      // Verificamos si absolutamente TODOS los detalles de la orden ya están FIRMADOS
-      const allDetalles = await tx.detalleOrden.findMany({
-        where: { ordenId },
-        include: { resultado: true }
-      });
-      
-      const allSigned = allDetalles.length > 0 && allDetalles.every(d => d.resultado?.firmado === true);
-
-      // Actualizar estado de la orden
-      await tx.orden.update({
-        where: { id: ordenId },
-        data: { resultadosCompletados: allSigned }
-      });
-
-      // Procesar notas por subcategoría si vienen en el payload
-      if (notasSubcategoria && notasSubcategoria.length > 0) {
-        for (const ns of notasSubcategoria) {
-          if (!ns.nota || ns.nota.trim() === '') {
-            await tx.notaSubcategoriaOrden.deleteMany({
-              where: { ordenId: ordenId, subcategoria: ns.subcategoria }
-            });
-          } else {
-            await tx.notaSubcategoriaOrden.upsert({
-              where: { 
-                ordenId_subcategoria: { ordenId: ordenId, subcategoria: ns.subcategoria } 
+            const creado = await tx.resultadoPrueba.create({
+              data: {
+                detalleOrdenId: res.detalleOrdenId,
+                usuarioId: nextUsuarioId,
+                firmado: nextFirmado,
+                observaciones: nextObs,
+                valoresReferencia: nextRef,
+                fechaProcesado: nextFecha,
               },
-              update: { nota: ns.nota },
-              create: { ordenId: ordenId, subcategoria: ns.subcategoria, nota: ns.nota }
+              select: { id: true },
             });
+            resultadoId = creado.id;
+          }
+
+          // Agrupar valores precargados por pruebaId para detectar solo diferencias reales
+          const existingValoresByPrueba = new Map<string, Array<{ id: string; valorIngresado: string }>>();
+          for (const ev of currentRes?.valores || []) {
+            const lista = existingValoresByPrueba.get(ev.pruebaId) || [];
+            lista.push({ id: ev.id, valorIngresado: ev.valorIngresado });
+            existingValoresByPrueba.set(ev.pruebaId, lista);
+          }
+
+          for (const v of res.valores) {
+            const existentes = existingValoresByPrueba.get(v.pruebaId);
+            const itemExistente = existentes && existentes.length > 0 ? existentes.shift() : undefined;
+
+            if (itemExistente) {
+              if (itemExistente.valorIngresado !== v.valorIngresado) {
+                valoresAActualizar.push({ id: itemExistente.id, valorIngresado: v.valorIngresado });
+              }
+            } else {
+              valoresACrear.push({
+                resultadoId,
+                pruebaId: v.pruebaId,
+                valorIngresado: v.valorIngresado,
+              });
+            }
+          }
+
+          for (const sobrantes of existingValoresByPrueba.values()) {
+            for (const s of sobrantes) {
+              idsAEliminar.push(s.id);
+            }
           }
         }
+
+        // Aplicar inserciones, eliminaciones y actualizaciones en lote
+        if (valoresACrear.length > 0) {
+          await tx.valorResultado.createMany({ data: valoresACrear });
+        }
+
+        if (idsAEliminar.length > 0) {
+          await tx.valorResultado.deleteMany({ where: { id: { in: idsAEliminar } } });
+        }
+
+        if (valoresAActualizar.length > 0) {
+          await Promise.all(
+            valoresAActualizar.map((v) =>
+              tx.valorResultado.update({
+                where: { id: v.id },
+                data: { valorIngresado: v.valorIngresado },
+              })
+            )
+          );
+        }
+
+        // Verificar si todos los detalles de la orden ya están firmados
+        const allDetalles = await tx.detalleOrden.findMany({
+          where: { ordenId },
+          select: { resultado: { select: { firmado: true } } },
+        });
+
+        const allSigned = allDetalles.length > 0 && allDetalles.every((d) => d.resultado?.firmado === true);
+
+        await tx.orden.update({
+          where: { id: ordenId },
+          data: { resultadosCompletados: allSigned },
+        });
+
+        // Procesar notas por subcategoría si vienen en el payload
+        if (notasSubcategoria && notasSubcategoria.length > 0) {
+          await Promise.all(
+            notasSubcategoria.map((ns: any) => {
+              if (!ns.nota || ns.nota.trim() === "") {
+                return tx.notaSubcategoriaOrden.deleteMany({
+                  where: { ordenId, subcategoria: ns.subcategoria },
+                });
+              }
+              return tx.notaSubcategoriaOrden.upsert({
+                where: { ordenId_subcategoria: { ordenId, subcategoria: ns.subcategoria } },
+                update: { nota: ns.nota },
+                create: { ordenId, subcategoria: ns.subcategoria, nota: ns.nota },
+              });
+            })
+          );
+        }
+      },
+      {
+        maxWait: 5000,
+        timeout: 10000,
       }
-    }, {
-      // Reducción drástica de timeout para evitar bloqueos eternos (locks)
-      maxWait: 5000,   // Espera máxima para adquirir candado: 5 segundos
-      timeout: 10000   // Tiempo máximo para completar toda la transacción: 10 segundos
-    });
+    );
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error("Error al guardar resultados:", error);
-    return NextResponse.json({ error: `Error interno al procesar los resultados: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error interno al procesar los resultados: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

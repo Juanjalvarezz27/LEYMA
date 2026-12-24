@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
-
-export const revalidate = 15;
 
 export async function GET(req: Request) {
   try {
@@ -49,16 +44,11 @@ export async function GET(req: Request) {
       orderBy: { fechaCreacion: 'desc' }
     });
 
-    const payload = JSON.stringify(ordenes);
-    const compressed = await gzip(Buffer.from(payload));
-
-    return new Response(compressed, {
+    return NextResponse.json(ordenes, {
       status: 200,
       headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip',
-        'Cache-Control': 'no-store',
-      }
+        "Cache-Control": "no-store",
+      },
     });
   } catch (error: any) {
     console.error("Error al obtener lista diaria:", error);

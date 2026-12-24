@@ -51,8 +51,7 @@ export default function MonederoPage() {
   const fetchMonedero = async () => {
     setCargando(true);
     try {
-      const timestamp = new Date().getTime();
-      let url = `/api/monedero?periodo=${periodo}&tasa=${tasaBCV || 39}&t=${timestamp}`;
+      let url = `/api/monedero?periodo=${periodo}&tasa=${tasaBCV || 39}`;
       
       if (periodo === "CUSTOM") {
         if (!fechaInicio || !fechaFin) { setCargando(false); return; }

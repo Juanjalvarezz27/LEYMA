@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
 export async function GET(req: Request) {
   try {
@@ -108,13 +105,7 @@ export async function GET(req: Request) {
       }
     };
 
-    const compressedData = await gzip(Buffer.from(JSON.stringify(payload), 'utf-8'));
-    return new NextResponse(compressedData, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
-    });
+    return NextResponse.json(payload);
   } catch (error: any) {
     console.error("Error al obtener el directorio de pacientes:", error);
     return NextResponse.json({ error: `Error interno del servidor: ${error?.message || 'Desconocido'}` }, { status: 500 });

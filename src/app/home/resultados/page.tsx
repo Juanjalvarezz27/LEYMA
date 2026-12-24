@@ -123,25 +123,27 @@ export default function ResultadosPage() {
     return () => clearTimeout(timer);
   }, [busqueda, fechaFiltro]);
 
-  useEffect(() => {
-    const fetchResultadosPendientes = async () => {
-      try {
-        const res = await fetch('/api/resultados/pendientes');
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.length > 0) {
-            const fechasUnicas = new Set(data.map((o: any) => o.fechaCreacion.split('T')[0])).size;
-            setResultadosPendientes({ total: data.length, fechas: fechasUnicas });
-          } else {
-            setResultadosPendientes(null);
-          }
+  const fetchResultadosPendientes = async () => {
+    try {
+      const res = await fetch('/api/resultados/pendientes');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.length > 0) {
+          const fechasUnicas = new Set(data.map((o: any) => o.fechaCreacion.split('T')[0])).size;
+          setResultadosPendientes({ total: data.length, fechas: fechasUnicas });
+        } else {
+          setResultadosPendientes(null);
         }
-      } catch (error) {
-        console.error("Error fetching resultados pendientes:", error);
       }
-    };
+    } catch (error) {
+      console.error("Error fetching resultados pendientes:", error);
+    }
+  };
+
+  // Consultar alertas pendientes solo al montar para no disparar en cada búsqueda
+  useEffect(() => {
     fetchResultadosPendientes();
-  }, [ordenes]);
+  }, []);
 
   useEffect(() => {
     setPaginaActual(1);
@@ -230,7 +232,8 @@ export default function ResultadosPage() {
           onClose={() => setOrdenSeleccionada(null)}
           onSuccess={(cerrar = true) => {
             if (cerrar) setOrdenSeleccionada(null); 
-            fetchOrdenes(); 
+            fetchOrdenes();
+            fetchResultadosPendientes();
           }}
         />
       )}

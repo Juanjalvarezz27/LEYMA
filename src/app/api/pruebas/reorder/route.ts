@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import prisma from "@/lib/prisma";
 
 export async function PUT(req: Request) {
@@ -18,6 +19,7 @@ export async function PUT(req: Request) {
     );
 
     await prisma.$transaction(updates);
+    revalidateTag("catalogo-pruebas", { expire: 0 });
 
     return NextResponse.json({ message: "Orden actualizado correctamente" });
   } catch (error: any) {

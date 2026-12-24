@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
 export const dynamic = 'force-dynamic';
 
@@ -86,16 +83,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       return NextResponse.json({ error: "Orden no encontrada" }, { status: 404 });
     }
 
-    const payload = Buffer.from(JSON.stringify(orden));
-    const compressed = await gzip(payload);
-
-    return new NextResponse(compressed, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip',
-      }
-    });
+    return NextResponse.json(orden);
   } catch (error: any) {
     console.error("Error al obtener detalle de orden:", error);
     return NextResponse.json({ error: `Error interno al cargar el detalle: ${error?.message || 'Desconocido'}` }, { status: 500 });

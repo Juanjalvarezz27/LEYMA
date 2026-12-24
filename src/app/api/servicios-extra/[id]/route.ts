@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import prisma from "@/lib/prisma";
 
 export async function PUT(
@@ -17,13 +18,14 @@ export async function PUT(
 
     const servicio = await prisma.servicioExtra.update({
       where: { id: parseInt(id) },
-      data: dataToUpdate
+      data: dataToUpdate,
     });
 
+    revalidateTag("servicios-extra", { expire: 0 });
     return NextResponse.json(servicio);
   } catch (error: any) {
     console.error("Error al actualizar servicio extra:", error);
-    return NextResponse.json({ error: `Error interno al actualizar: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error interno al actualizar: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
@@ -48,12 +50,13 @@ export async function DELETE(
     const { id } = await params;
 
     await prisma.servicioExtra.delete({
-      where: { id: parseInt(id) }
+      where: { id: parseInt(id) },
     });
 
+    revalidateTag("servicios-extra", { expire: 0 });
     return NextResponse.json({ success: true, message: "Servicio eliminado correctamente" });
   } catch (error: any) {
     console.error("Error al eliminar servicio extra:", error);
-    return NextResponse.json({ error: `Error interno al eliminar (posiblemente esté en uso): ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error interno al eliminar (posiblemente esté en uso): ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

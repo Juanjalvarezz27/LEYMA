@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 import { getCaracasTodayBounds, subtractDaysCaracas, getCaracasThisMonthBounds, getCaracasBoundsForDate, formatToCaracasDateString } from "../../../lib/dateUtils";
-
-export const revalidate = 15;
 
 export async function GET(req: Request) {
   try {
@@ -226,7 +221,7 @@ export async function GET(req: Request) {
       .sort((a, b) => b.cantidad - a.cantidad)
       .slice(0, 5);
 
-    const payloadBuffer = Buffer.from(JSON.stringify({
+    return NextResponse.json({
       kpis: {
         totalOrdenes,
         pacientesUnicos,
@@ -240,15 +235,6 @@ export async function GET(req: Request) {
       todasLasPruebas,
       topCategorias,
       graficoEstados
-    }));
-
-    const compressedData = await gzip(payloadBuffer);
-
-    return new NextResponse(compressedData, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
     });
 
   } catch (error: any) {

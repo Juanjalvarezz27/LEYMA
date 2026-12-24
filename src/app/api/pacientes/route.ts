@@ -1,16 +1,13 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
 export function normalizarNombre(nombre: string): string {
   if (!nombre) return "";
   return nombre
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "") // Elimina acentos
+    .replace(/[\u0300-\u036f]/g, "")
     .toUpperCase()
-    .replace(/\s+/g, " ") // Reduce múltiples espacios a uno solo
+    .replace(/\s+/g, " ")
     .trim();
 }
 
@@ -26,8 +23,8 @@ export async function GET(req: Request) {
         OR: [
           { cedula: { contains: q.trim(), mode: "insensitive" } },
           ...(q.replace(/[^\d]/g, "") ? [{ cedula: { contains: q.replace(/[^\d]/g, "") } }] : []),
-          { AND: q.trim().split(/\s+/).filter(Boolean).map(w => ({ nombreCompleto: { contains: w, mode: "insensitive" } })) }
-        ]
+          { AND: q.trim().split(/\s+/).filter(Boolean).map((w) => ({ nombreCompleto: { contains: w, mode: "insensitive" } })) },
+        ],
       },
       take: 10,
       orderBy: { nombreCompleto: "asc" },
@@ -41,24 +38,13 @@ export async function GET(req: Request) {
         telefono: true,
         correo: true,
         direccion: true,
-        observaciones: true
-      }
+        observaciones: true,
+      },
     });
 
-    const jsonString = JSON.stringify(pacientes);
-    const compressedBuffer = await gzip(Buffer.from(jsonString, 'utf-8'));
-
-    return new NextResponse(compressedBuffer, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip',
-        // Opcional: Cache corto para no machacar el backend si escriben la misma letra rápido
-        'Cache-Control': 's-maxage=10, stale-while-revalidate=30'
-      }
-    });
+    return NextResponse.json(pacientes);
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al buscar pacientes: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al buscar pacientes: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
@@ -66,7 +52,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    // VALIDACIÓN ROBUSTA: Si no es bebé, la cédula debe tener texto real
+    // Si no es bebé, la cédula debe tener texto real
     const cedulaLimpia = body.cedula?.trim();
     if (!body.esBebe && !cedulaLimpia) {
       return NextResponse.json({ error: "La cédula es obligatoria para adultos" }, { status: 400 });
@@ -80,13 +66,13 @@ export async function POST(req: Request) {
     const nombreNormalizado = normalizarNombre(body.nombreCompleto);
     const esSinCedula = body.esBebe || !cedulaLimpia;
 
-    // VALIDACIÓN ANTI-DUPLICADOS (HOMONIMIA) PARA PACIENTES SIN CÉDULA
+    // Validación anti-duplicados para pacientes sin cédula
     if (esSinCedula) {
       const existente = await prisma.paciente.findFirst({
         where: {
           nombreCompleto: nombreNormalizado,
-          fechaNacimiento: fechaNacimiento
-        }
+          fechaNacimiento: fechaNacimiento,
+        },
       });
       if (existente) {
         return NextResponse.json(
@@ -98,7 +84,6 @@ export async function POST(req: Request) {
 
     const nuevoPaciente = await prisma.paciente.create({
       data: {
-        // Si es bebe o la cedula esta vacia, guardamos NULL para no romper el Unique de la DB
         cedula: esSinCedula ? null : cedulaLimpia,
         nombreCompleto: nombreNormalizado,
         fechaNacimiento: fechaNacimiento,
@@ -108,14 +93,14 @@ export async function POST(req: Request) {
         correo: body.correo?.toLowerCase() || null,
         direccion: body.direccion || null,
         observaciones: body.observaciones || null,
-      }
+      },
     });
 
     return NextResponse.json(nuevoPaciente);
   } catch (error: any) {
     console.error("ERROR POST /api/pacientes:", error);
-    if (error.code === 'P2002') {
-      return NextResponse.json({ error: `Esta cédula ya está registrada: ${error?.message || 'Desconocido'}` }, { status: 400 });
+    if (error.code === "P2002") {
+      return NextResponse.json({ error: `Esta cédula ya está registrada: ${error?.message || "Desconocido"}` }, { status: 400 });
     }
     return NextResponse.json({ error: "Error interno al registrar paciente", details: error.message }, { status: 500 });
   }

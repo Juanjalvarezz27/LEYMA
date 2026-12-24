@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { revalidateTag } from "next/cache";
+import prisma from "@/lib/prisma";
 
 // Función de seguridad para evitar errores NaN en Prisma
 const parsePrecioSeguro = (valor: any) => {
@@ -24,6 +23,7 @@ export async function PUT(
         where: { id },
         data: { activa: body.activa }
       });
+      revalidateTag("catalogo-pruebas", { expire: 0 });
       return NextResponse.json(actualizado);
     }
 
@@ -162,6 +162,7 @@ export async function PUT(
       include: { categoria: true, pruebas: true }
     });
     
+    revalidateTag("catalogo-pruebas", { expire: 0 });
     return NextResponse.json(subcatActualizada);
   } catch (error: any) {
     console.error("Error en PUT /api/pruebas/[id]:", error);
@@ -186,6 +187,7 @@ export async function DELETE(
     }
 
     await prisma.subcategoriaPrueba.delete({ where: { id: id } });
+    revalidateTag("catalogo-pruebas", { expire: 0 });
     return NextResponse.json({ message: "Subcategoría eliminada correctamente." });
   } catch (error: any) {
     const isForeignKeyError = error.code === 'P2014' || error.code === 'P2003' || (error.message && error.message.includes('foreign key constraint'));

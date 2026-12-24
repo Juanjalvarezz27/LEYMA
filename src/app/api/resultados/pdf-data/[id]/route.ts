@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
 export async function GET(request: Request, { params }: { params: any }) {
   try {
@@ -21,10 +18,16 @@ export async function GET(request: Request, { params }: { params: any }) {
         resultadosCompletados: true,
         paciente: {
           select: {
-            nombreCompleto: true, cedula: true, fechaNacimiento: true,
-            esBebe: true, sexo: true, telefono: true, correo: true,
-            direccion: true, observaciones: true
-          }
+            nombreCompleto: true,
+            cedula: true,
+            fechaNacimiento: true,
+            esBebe: true,
+            sexo: true,
+            telefono: true,
+            correo: true,
+            direccion: true,
+            observaciones: true,
+          },
         },
         estado: { select: { nombre: true } },
         creadoPor: { select: { nombre: true } },
@@ -41,9 +44,9 @@ export async function GET(request: Request, { params }: { params: any }) {
                 valoresReferencia: true,
                 valores: { select: { id: true, pruebaId: true, valorIngresado: true } },
                 procesadoPor: {
-                  select: { id: true, nombre: true, firmaUrl: true, mpps: true, col: true }
-                }
-              }
+                  select: { id: true, nombre: true, firmaUrl: true, mpps: true, col: true },
+                },
+              },
             },
             prueba: {
               select: {
@@ -61,15 +64,15 @@ export async function GET(request: Request, { params }: { params: any }) {
                     id: true,
                     nombre: true,
                     esPaquete: true,
-                    categoria: { select: { nombre: true } }
-                  }
-                }
-              }
-            }
-          }
+                    categoria: { select: { nombre: true } },
+                  },
+                },
+              },
+            },
+          },
         },
-        notasSubcategoria: { select: { subcategoria: true, nota: true } }
-      }
+        notasSubcategoria: { select: { subcategoria: true, nota: true } },
+      },
     });
 
     if (!orden) {
@@ -80,16 +83,9 @@ export async function GET(request: Request, { params }: { params: any }) {
       return NextResponse.json({ error: "Los resultados aún no están listos" }, { status: 403 });
     }
 
-    const compressed = await gzip(Buffer.from(JSON.stringify(orden), 'utf-8'));
-    return new NextResponse(compressed, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
-    });
+    return NextResponse.json(orden);
   } catch (error: any) {
     console.error("Error al obtener datos del PDF:", error);
-    return NextResponse.json({ error: `Error interno del servidor: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error interno del servidor: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

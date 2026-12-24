@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import prisma from "@/lib/prisma";
 import { getToken } from "next-auth/jwt";
 import bcrypt from "bcryptjs";
-import { promisify } from "util";
-import { gzip as gzipCallback } from "zlib";
-const gzip = promisify(gzipCallback);
 
 export async function GET(req: NextRequest) {
   try {
@@ -20,21 +18,15 @@ export async function GET(req: NextRequest) {
         firmaUrl: true,
         mpps: true,
         col: true,
-        rol: { select: { nombre: true } }
-      }
+        rol: { select: { nombre: true } },
+      },
     });
 
     if (!usuario) return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
 
-    const compressedData = await gzip(Buffer.from(JSON.stringify(usuario), 'utf-8'));
-    return new NextResponse(compressedData, {
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Encoding': 'gzip'
-      }
-    });
+    return NextResponse.json(usuario);
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al obtener perfil: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al obtener perfil: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }
 
@@ -53,8 +45,6 @@ export async function PUT(req: NextRequest) {
 
     if (mpps !== undefined) updateData.mpps = mpps;
     if (col !== undefined) updateData.col = col;
-
-    // Validar y actualizar la Firma Digital (Imagen)
     if (firmaUrl !== undefined) updateData.firmaUrl = firmaUrl;
 
     // Validar y actualizar el PIN
@@ -65,7 +55,7 @@ export async function PUT(req: NextRequest) {
       updateData.pinFirma = nuevoPin;
     }
 
-    // Validar y actualizar la Contraseña
+    // Validar y actualizar la contraseña
     if (claveActual && nuevaClave) {
       const claveCorrecta = await bcrypt.compare(claveActual, usuarioActual.clave);
       if (!claveCorrecta) {
@@ -79,8 +69,11 @@ export async function PUT(req: NextRequest) {
       data: updateData,
     });
 
+    // Invalidar caché de bioanalistas por si cambió el nombre o el PIN de firma
+    revalidateTag("bioanalistas", { expire: 0 });
+
     return NextResponse.json({ mensaje: "Perfil actualizado correctamente" });
   } catch (error: any) {
-    return NextResponse.json({ error: `Error al actualizar perfil: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error al actualizar perfil: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

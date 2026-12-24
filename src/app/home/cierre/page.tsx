@@ -54,8 +54,7 @@ export default function CierreCajaPage() {
   const fetchCierre = async () => {
     setCargando(true);
     try {
-      const timestamp = new Date().getTime();
-      let url = `/api/cierre-caja?tasa=${tasaBcvEnVivo || 39}&t=${timestamp}`;
+      let url = `/api/cierre-caja?tasa=${tasaBcvEnVivo || 39}`;
       if (periodo === "CUSTOM") {
         if (!fechaInicio || !fechaFin) { setCargando(false); return; }
         url += `&periodo=CUSTOM&inicio=${fechaInicio}&fin=${fechaFin}`;

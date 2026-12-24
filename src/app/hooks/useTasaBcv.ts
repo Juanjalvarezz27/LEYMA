@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from "react";
 
 interface TasaBCVState {
   tasa: number | null;
@@ -8,128 +8,115 @@ interface TasaBCVState {
   ultimaActualizacion: string | null;
 }
 
-const TASA_POR_DEFECTO = 600; // Tasa de respaldo
+const TASA_POR_DEFECTO = 600;
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
+// Caché compartida en memoria entre páginas para evitar refetches y re-renders al navegar
+let cachedTasaMemoria: { tasa: number; fecha: string; timestamp: number } | null = null;
+let pendingFetchPromise: Promise<number> | null = null;
+
+async function fetchTasaDesdeAPIs(): Promise<number> {
+  try {
+    const response = await fetch("https://api.exchangerate-api.com/v4/latest/USD", {
+      cache: "no-store",
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      if (data?.rates?.VES) {
+        return data.rates.VES;
+      }
+    }
+
+    const backupResponse = await fetch("https://ve.dolarapi.com/v1/dolares/oficial", {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+
+    if (backupResponse.ok) {
+      const backupData = await backupResponse.json();
+      if (backupData && typeof backupData.promedio === "number") {
+        return backupData.promedio;
+      }
+    }
+
+    throw new Error("No se pudo obtener tasa de ninguna fuente");
+  } catch {
+    try {
+      const tasaGuardada = localStorage.getItem("tasa_bcv");
+      if (tasaGuardada) {
+        const parsed = JSON.parse(tasaGuardada);
+        if (parsed.tasa && Date.now() - new Date(parsed.fecha).getTime() < 24 * 60 * 60 * 1000) {
+          return parsed.tasa;
+        }
+      }
+    } catch {
+      // Ignorar fallo de localStorage
+    }
+    return TASA_POR_DEFECTO;
+  }
+}
 
 const useTasaBCV = (): TasaBCVState => {
-  const [tasa, setTasa] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const tieneCacheVigente = cachedTasaMemoria !== null && Date.now() - cachedTasaMemoria.timestamp < CACHE_TTL_MS;
+
+  const [tasa, setTasa] = useState<number | null>(tieneCacheVigente ? cachedTasaMemoria!.tasa : null);
+  const [loading, setLoading] = useState(!tieneCacheVigente);
   const [error, setError] = useState<string | null>(null);
-  const [ultimaActualizacion, setUltimaActualizacion] = useState<string | null>(null);
+  const [ultimaActualizacion, setUltimaActualizacion] = useState<string | null>(
+    tieneCacheVigente ? cachedTasaMemoria!.fecha : null
+  );
 
-  // Formatear número venezolano
-  const formatNumber = (num: number): string => {
-    return new Intl.NumberFormat('es-VE', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 5
-    }).format(num);
-  };
-
-  // Función para obtener la tasa
-  const obtenerTasa = useCallback(async (): Promise<number | null> => {
-    try {
-      // Intento 1: API de ExchangeRate (Nueva principal)
-      const response = await fetch('https://api.exchangerate-api.com/v4/latest/USD', {
-        cache: 'no-store' // Añadido para evitar que el navegador guarde en caché una tasa vieja
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        if (data?.rates?.VES) {
-          const tasaPrincipal = data.rates.VES;
-          console.log('✅ Tasa obtenida de ExchangeRate:', tasaPrincipal);
-          return tasaPrincipal;
-        }
-      }
-
-      // Intento 2: API de DolarAPI (Ahora de respaldo)
-      const backupResponse = await fetch('https://ve.dolarapi.com/v1/dolares/oficial', {
-        cache: 'no-store',
-        headers: {
-          'Accept': 'application/json',
-        }
-      });
-
-      if (backupResponse.ok) {
-        const backupData = await backupResponse.json();
-        if (backupData && typeof backupData.promedio === 'number') {
-          console.log('⚠️ Tasa obtenida de DolarAPI (respaldo):', backupData.promedio);
-          return backupData.promedio;
-        }
-      }
-
-      throw new Error('No se pudo obtener tasa de ninguna fuente');
-
-    } catch (apiError: any) {
-      console.error('❌ Error en APIs:', apiError);
-      
-      // Intento 3: Usar localStorage si hay tasa guardada
-      try {
-        const tasaGuardada = localStorage.getItem('tasa_bcv');
-        if (tasaGuardada) {
-          const parsed = JSON.parse(tasaGuardada);
-          if (parsed.tasa && new Date().getTime() - new Date(parsed.fecha).getTime() < 24 * 60 * 60 * 1000) {
-            console.log('📁 Tasa obtenida de caché:', parsed.tasa);
-            return parsed.tasa;
-          }
-        }
-      } catch (localError: any) {
-        console.error('Error accediendo localStorage:', localError);
-      }
-
-      // Tasa por defecto
-      console.log('🔄 Usando tasa por defecto');
-      return TASA_POR_DEFECTO;
+  const actualizar = useCallback(async (forzar = false) => {
+    if (!forzar && cachedTasaMemoria && Date.now() - cachedTasaMemoria.timestamp < CACHE_TTL_MS) {
+      setTasa(cachedTasaMemoria.tasa);
+      setUltimaActualizacion(cachedTasaMemoria.fecha);
+      setLoading(false);
+      return;
     }
-  }, []);
 
-  // Función principal para actualizar la tasa
-  const actualizar = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const nuevaTasa = await obtenerTasa();
-      
-      if (nuevaTasa !== null) {
-        setTasa(nuevaTasa);
-        setUltimaActualizacion(new Date().toISOString());
-        
-        // Guardar en localStorage para caché
-        try {
-          localStorage.setItem('tasa_bcv', JSON.stringify({
-            tasa: nuevaTasa,
-            fecha: new Date().toISOString()
-          }));
-        } catch (storageError: any) {
-          console.error('Error guardando en localStorage:', storageError);
-        }
-      } else {
-        throw new Error('No se pudo obtener una tasa válida');
+      // Deduplicar peticiones simultáneas entre componentes montados al mismo tiempo
+      if (!pendingFetchPromise) {
+        pendingFetchPromise = fetchTasaDesdeAPIs().finally(() => {
+          pendingFetchPromise = null;
+        });
       }
-    } catch (err: any) {
-      const errorMessage = err instanceof Error ? err.message : 'Error desconocido';
+
+      const nuevaTasa = await pendingFetchPromise;
+      const ahoraIso = new Date().toISOString();
+
+      cachedTasaMemoria = { tasa: nuevaTasa, fecha: ahoraIso, timestamp: Date.now() };
+      setTasa(nuevaTasa);
+      setUltimaActualizacion(ahoraIso);
+
+      try {
+        localStorage.setItem("tasa_bcv", JSON.stringify({ tasa: nuevaTasa, fecha: ahoraIso }));
+      } catch {
+        // Ignorar cuota de almacenamiento llena
+      }
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : "Error desconocido";
       setError(`Error al obtener tasa: ${errorMessage}`);
-      setTasa(TASA_POR_DEFECTO); // Usar tasa por defecto en caso de error
+      setTasa(TASA_POR_DEFECTO);
     } finally {
       setLoading(false);
     }
-  }, [obtenerTasa]);
+  }, []);
 
-  // Cargar la tasa al iniciar
   useEffect(() => {
-    actualizar();
+    actualizar(false);
 
-    // Configurar actualización automática cada 30 minutos
+    // Actualizar cada 30 minutos solo en horario laboral (8 AM a 5 PM)
     const intervalo = setInterval(() => {
-      const ahora = new Date();
-      const hora = ahora.getHours();
-      
-      // Solo actualizar en horario laboral (8 AM a 5 PM)
+      const hora = new Date().getHours();
       if (hora >= 8 && hora < 17) {
-        console.log('🔄 Actualización automática de tasa');
-        actualizar();
+        actualizar(true);
       }
-    }, 30 * 60 * 1000); // 30 minutos
+    }, CACHE_TTL_MS);
 
     return () => clearInterval(intervalo);
   }, [actualizar]);
@@ -138,8 +125,8 @@ const useTasaBCV = (): TasaBCVState => {
     tasa,
     loading,
     error,
-    actualizar,
-    ultimaActualizacion
+    actualizar: () => actualizar(true),
+    ultimaActualizacion,
   };
 };
 

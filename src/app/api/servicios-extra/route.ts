@@ -21,7 +21,9 @@ export async function GET(req: Request) {
 
     const servicios = await getServiciosExtra(todos);
     return NextResponse.json(servicios, {
-      headers: { "Cache-Control": "private, no-cache" },
+      headers: {
+        "Cache-Control": todos ? "private, no-cache" : "private, max-age=120, stale-while-revalidate=300",
+      },
     });
   } catch (error: any) {
     console.error("Error al cargar servicios extra:", error);

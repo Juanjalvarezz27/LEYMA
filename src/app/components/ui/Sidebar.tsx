@@ -131,6 +131,7 @@ export default function Sidebar() {
               <Link
                 key={item.ruta}
                 href={item.ruta}
+                prefetch={false}
                 title={isCollapsed ? item.nombre : ""}
                 className={`flex items-center rounded-2xl transition-all duration-300 group overflow-hidden whitespace-nowrap ${
                   isCollapsed ? "justify-center px-0 py-3" : "px-4 py-3"
@@ -200,6 +201,7 @@ export default function Sidebar() {
                       <Link
                         key={item.ruta}
                         href={item.ruta}
+                        prefetch={false}
                         className={`flex items-center rounded-2xl transition-all duration-300 group overflow-hidden whitespace-nowrap pl-12 pr-4 py-3 ${
                           isActive 
                             ? "bg-[#0071E3]/10 text-[#0071E3]" 

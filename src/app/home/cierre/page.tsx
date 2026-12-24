@@ -24,6 +24,9 @@ const formatearMetodo = (str: string) => {
 
 export default function CierreCajaPage() {
   const { tasa: tasaBcvEnVivo, loading: loadingTasa } = useTasaBCV();
+  const tasaBcvRef = useRef(tasaBcvEnVivo);
+  tasaBcvRef.current = tasaBcvEnVivo;
+  const tasaLista = !loadingTasa || tasaBcvEnVivo !== null;
 
   const [vista, setVista] = useState<VistaType>("HOY");
   const [periodo, setPeriodo] = useState<PeriodoType>("HOY");
@@ -54,7 +57,7 @@ export default function CierreCajaPage() {
   const fetchCierre = async () => {
     setCargando(true);
     try {
-      let url = `/api/cierre-caja?tasa=${tasaBcvEnVivo || 39}`;
+      let url = `/api/cierre-caja?tasa=${tasaBcvRef.current || 39}`;
       if (periodo === "CUSTOM") {
         if (!fechaInicio || !fechaFin) { setCargando(false); return; }
         url += `&periodo=CUSTOM&inicio=${fechaInicio}&fin=${fechaFin}`;
@@ -95,8 +98,8 @@ export default function CierreCajaPage() {
   };
 
   useEffect(() => {
-    if (!loadingTasa) fetchCierre();
-  }, [periodo, loadingTasa, tasaBcvEnVivo]);
+    if (tasaLista) fetchCierre();
+  }, [periodo, tasaLista]);
 
   const aplicarFiltroCustom = () => {
     if (!fechaInicio || !fechaFin) return toast.warning("Seleccione fechas");

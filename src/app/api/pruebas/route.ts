@@ -49,7 +49,7 @@ export async function GET(req: Request) {
     return NextResponse.json(examenes, {
       status: 200,
       headers: {
-        "Cache-Control": "private, no-cache",
+        "Cache-Control": todos ? "private, no-cache" : "private, max-age=120, stale-while-revalidate=300",
       },
     });
   } catch (error: any) {

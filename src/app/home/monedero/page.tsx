@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { 
   Wallet, TrendingUp, TrendingDown, DollarSign, Filter, BarChart3, PlusCircle, 
   CreditCard, PieChart as PieIcon, LineChart as LineChartIcon, Loader2, 
@@ -27,6 +27,9 @@ const formatearMetodo = (str: string) => {
 
 export default function MonederoPage() {
   const { tasa: tasaBCV, loading: loadingTasa } = useTasaBCV(); 
+  const tasaBcvRef = useRef(tasaBCV);
+  tasaBcvRef.current = tasaBCV;
+  const tasaLista = !loadingTasa || tasaBCV !== null;
   
   const [periodo, setPeriodo] = useState<PeriodoType>("HOY");
   const [fechaInicio, setFechaInicio] = useState("");
@@ -51,7 +54,7 @@ export default function MonederoPage() {
   const fetchMonedero = async () => {
     setCargando(true);
     try {
-      let url = `/api/monedero?periodo=${periodo}&tasa=${tasaBCV || 39}`;
+      let url = `/api/monedero?periodo=${periodo}&tasa=${tasaBcvRef.current || 39}`;
       
       if (periodo === "CUSTOM") {
         if (!fechaInicio || !fechaFin) { setCargando(false); return; }
@@ -101,8 +104,8 @@ export default function MonederoPage() {
   };
 
   useEffect(() => {
-    if (periodo !== "CUSTOM" && !loadingTasa) fetchMonedero();
-  }, [periodo, loadingTasa, tasaBCV]);
+    if (periodo !== "CUSTOM" && tasaLista) fetchMonedero();
+  }, [periodo, tasaLista]);
 
   // Reiniciar paginación si el usuario escribe en el buscador local
   useEffect(() => {

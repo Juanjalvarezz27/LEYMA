@@ -2,39 +2,66 @@ import { getToken } from "next-auth/jwt";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+const RUTAS_SOLO_ADMIN = [
+  "/home/pruebas",
+  "/home/estadisticas",
+  "/home/monedero",
+  "/home/costos",
+  "/home/facturero",
+];
+
 export async function middleware(req: NextRequest) {
-  // Obtenemos el token de la sesión actual
-  const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
   const { pathname } = req.nextUrl;
+  const hasSessionCookie =
+    req.cookies.has("next-auth.session-token") ||
+    req.cookies.has("__Secure-next-auth.session-token");
 
-  // 1. Si el usuario ESTÁ logueado y trata de entrar al Login (/), lo mandamos al Dashboard
-  if (pathname === "/" && token) {
-    return NextResponse.redirect(new URL("/home", req.url));
+  // 1. Proteger APIs privadas evitando getToken() cuando no hay cookie de sesión
+  if (pathname.startsWith("/api/")) {
+    if (!hasSessionCookie) {
+      return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    if (!token) {
+      return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+    return NextResponse.next();
   }
 
-  // 2. Si el usuario NO ESTÁ logueado y trata de entrar a cualquier ruta de /home, lo echamos al Login
-  if (pathname.startsWith("/home") && !token) {
-    return NextResponse.redirect(new URL("/", req.url));
-  }
-
-  // 3. RUTAS RESTRINGIDAS: Si es un USUARIO normal intentando entrar a módulos de ADMIN
-  if (token && token.rol !== "ADMIN") {
-    const rutasSoloAdmin = ["/home/pruebas", "/home/estadisticas", "/home/monedero", "/home/costos", "/home/facturero"];
-    
-    // Verificamos si la ruta actual empieza con alguna de las bloqueadas
-    const intentaEntrarRutaAdmin = rutasSoloAdmin.some(ruta => pathname.startsWith(ruta));
-    
-    if (intentaEntrarRutaAdmin) {
-      // Lo regresamos al Dashboard por "listillo"
+  // 2. Login (/): evitar descifrado JWE cuando el visitante no tiene cookie
+  if (pathname === "/") {
+    if (!hasSessionCookie) {
+      return NextResponse.next();
+    }
+    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    if (token) {
       return NextResponse.redirect(new URL("/home", req.url));
+    }
+    return NextResponse.next();
+  }
+
+  // 3. Rutas protegidas de /home
+  if (pathname.startsWith("/home")) {
+    if (!hasSessionCookie) {
+      return NextResponse.redirect(new URL("/", req.url));
+    }
+    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    if (!token) {
+      return NextResponse.redirect(new URL("/", req.url));
+    }
+
+    if (token.rol !== "ADMIN") {
+      const intentaEntrarRutaAdmin = RUTAS_SOLO_ADMIN.some((ruta) => pathname.startsWith(ruta));
+      if (intentaEntrarRutaAdmin) {
+        return NextResponse.redirect(new URL("/home", req.url));
+      }
     }
   }
 
-  // Si todo está en orden, dejamos que la petición continúe
   return NextResponse.next();
 }
 
 export const config = {
-  // Ejecutar middleware únicamente en login y rutas protegidas del panel
-  matcher: ["/", "/home/:path*"],
+  // Protege login, panel y APIs privadas (excluye auth, PDF público y pdf-data)
+  matcher: ["/", "/home/:path*", "/api/((?!auth|resultados/pdf).*)"],
 };

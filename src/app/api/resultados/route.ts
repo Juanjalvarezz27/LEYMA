@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../../../app/api/auth/[...nextauth]/route";
@@ -218,6 +219,9 @@ export async function POST(req: Request) {
         timeout: 10000,
       }
     );
+
+    // Invalidar ISR de la página pública de validación
+    revalidatePath(`/validar/${ordenId}`);
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

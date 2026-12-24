@@ -29,25 +29,27 @@ function ListaDiariaContent() {
   const [fecha, setFecha] = useState(fechaUrl || obtenerFechaHoyVzla());
   const [globalPendientes, setGlobalPendientes] = useState<{ total: number, fechas: number } | null>(null);
 
-  useEffect(() => {
-    const fetchPendientesGlobal = async () => {
-      try {
-        const res = await fetch('/api/ordenes/pendientes');
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.length > 0) {
-            const fechasUnicas = new Set(data.map((o: any) => o.fechaCreacion.split('T')[0])).size;
-            setGlobalPendientes({ total: data.length, fechas: fechasUnicas });
-          } else {
-            setGlobalPendientes(null);
-          }
+  const fetchPendientesGlobal = async () => {
+    try {
+      const res = await fetch('/api/ordenes/pendientes');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.length > 0) {
+          const fechasUnicas = new Set(data.map((o: any) => o.fechaCreacion.split('T')[0])).size;
+          setGlobalPendientes({ total: data.length, fechas: fechasUnicas });
+        } else {
+          setGlobalPendientes(null);
         }
-      } catch (error) {
-        console.error("Error fetching global pendientes:", error);
       }
-    };
+    } catch (error) {
+      console.error("Error fetching global pendientes:", error);
+    }
+  };
+
+  // Consultar pendientes globales solo al montar para no disparar en cada cambio de fecha
+  useEffect(() => {
     fetchPendientesGlobal();
-  }, [fecha]); // Recargar al cambiar de fecha por si se procesó un pago
+  }, []);
 
   useEffect(() => {
     if (fechaUrl) {
@@ -189,6 +191,7 @@ function ListaDiariaContent() {
       toast.success(`Orden ${modalClave.accion === "ANULAR" ? 'anulada' : 'restaurada'} exitosamente.`);
       setModalClave({ visible: false, ordenId: null, accion: "ANULAR", estadoDestino: "" });
       fetchOrdenes(); // Recargamos la tabla para refrescar los montos
+      fetchPendientesGlobal();
     } catch (error: any) {
       toast.error(error.message ? `Error al procesar la solicitud.: ${error.message}` : "Error al procesar la solicitud.");
     } finally {
@@ -210,7 +213,7 @@ function ListaDiariaContent() {
         <ModalProcesarPago 
           orden={ordenParaPagar} 
           onClose={() => setOrdenParaPagar(null)} 
-          onSuccess={() => { setOrdenParaPagar(null); fetchOrdenes(); }} 
+          onSuccess={() => { setOrdenParaPagar(null); fetchOrdenes(); fetchPendientesGlobal(); }} 
         />
       )}
 

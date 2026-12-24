@@ -46,6 +46,31 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "ID inválido" }, { status: 400 });
     }
 
+    const requestUrl = new URL(request.url);
+    const versionParam = requestUrl.searchParams.get("v");
+
+    // Fast-path: servir PDF cacheado en memoria antes de consultar Prisma
+    if (versionParam) {
+      const earlyCacheKey = `${ordenId}-${versionParam}`;
+      const earlyEtag = `W/"pdf-orden-${earlyCacheKey}"`;
+      if (pdfBufferCache.has(earlyCacheKey)) {
+        if (request.headers.get("if-none-match") === earlyEtag) {
+          return new NextResponse(null, { status: 304 });
+        }
+        const cached = pdfBufferCache.get(earlyCacheKey)!;
+        return new NextResponse(Buffer.from(cached.buffer), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `inline; filename="${cached.nombreArchivo}"`,
+            "Content-Length": cached.buffer.length.toString(),
+            "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable",
+            "ETag": earlyEtag,
+          },
+        });
+      }
+    }
+
     const orden = await prisma.orden.findUnique({
       where: { id: ordenId },
       select: {
@@ -154,7 +179,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     const contentHash = calcularHashPdfOrden(orden);
     const cacheKey = `${ordenId}-${contentHash}`;
-    const versionParam = new URL(request.url).searchParams.get("v");
     const esVersionInmutable = versionParam === contentHash;
 
     // ETag basado en el contenido real para evitar 304 con resultados desactualizados
@@ -165,7 +189,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     // Cachear en CDN solo cuando la URL incluye el hash exacto del contenido actual
     const cacheControl = esVersionInmutable
-      ? "public, max-age=31536000, s-maxage=86400, immutable"
+      ? "public, max-age=31536000, s-maxage=31536000, immutable"
       : "private, no-cache, must-revalidate";
 
     const buildPdfHeaders = (nombreArchivo: string, length: number) => ({
@@ -186,7 +210,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
 
     // Generar QR de verificación (120px es ideal para 35x35pt a 300DPI y procesa el doble de rápido)
-    const origin = new URL(request.url).origin;
+    const origin = requestUrl.origin;
     const urlValidacion = `${origin}/validar/${ordenId}`;
     const qrCodeUrl = await QRCode.toDataURL(urlValidacion, {
       margin: 1,

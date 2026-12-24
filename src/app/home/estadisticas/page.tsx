@@ -36,9 +36,6 @@ export default function EstadisticasPage() {
         url += `&inicio=${fechaInicio}&fin=${fechaFin}`;
       }
 
-      // Evitamos caché en la petición
-      url += `${url.includes('?') ? '&' : '?'}t=${new Date().getTime()}`;
-
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error("Error de red");
       const data = await res.json();

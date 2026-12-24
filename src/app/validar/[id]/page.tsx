@@ -4,7 +4,7 @@ import Image from "next/image";
 import DescargarPDFButton from "./DescargarPDFButton";
 import { calcularHashPdfOrden } from "@/lib/pdfVersion";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export default async function ValidarPage({ params }: { params: any }) {
   const resolvedParams = await params;
@@ -58,6 +58,7 @@ export default async function ValidarPage({ params }: { params: any }) {
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
+      timeZone: "America/Caracas",
     });
   };
 

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../../../../../app/api/auth/[...nextauth]/route";
 
-const parseId = (id: any) => isNaN(Number(id)) ? id : Number(id);
+const parseId = (id: any) => (isNaN(Number(id)) ? id : Number(id));
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -13,7 +14,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
 
     const resolvedParams = await params;
-    const ordenId = parseId(resolvedParams.id); // <-- CORREGIDO
+    const ordenId = parseId(resolvedParams.id);
     const body = await req.json();
 
     const { clave, estadoDestino } = body;
@@ -32,12 +33,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
     const ordenActualizada = await prisma.orden.update({
       where: { id: ordenId as any },
-      data: { estadoId: estadoEnBD.id }
+      data: { estadoId: estadoEnBD.id },
     });
+
+    // Invalidar ISR de la página pública de validación
+    revalidatePath(`/validar/${ordenId}`);
 
     return NextResponse.json({ success: true, orden: ordenActualizada });
   } catch (error: any) {
     console.error("Error al cambiar estado:", error);
-    return NextResponse.json({ error: `Error interno al cambiar el estado: ${error?.message || 'Desconocido'}` }, { status: 500 });
+    return NextResponse.json({ error: `Error interno al cambiar el estado: ${error?.message || "Desconocido"}` }, { status: 500 });
   }
 }

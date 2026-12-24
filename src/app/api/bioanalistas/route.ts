@@ -20,7 +20,7 @@ export async function GET() {
   try {
     const bioanalistas = await getBioanalistas();
     const response = NextResponse.json(bioanalistas);
-    response.headers.set("Cache-Control", "s-maxage=600, stale-while-revalidate=1200");
+    response.headers.set("Cache-Control", "private, max-age=300, stale-while-revalidate=600");
     return response;
   } catch (error: any) {
     return NextResponse.json({ error: `Error al obtener lista de bioanalistas: ${error?.message || "Desconocido"}` }, { status: 500 });

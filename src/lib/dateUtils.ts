@@ -1,11 +1,11 @@
+const CARACAS_OFFSET_MS = 4 * 60 * 60 * 1000;
+
 export function getCaracasDateString(date: Date = new Date()): string {
-  const formatted = date.toLocaleString("en-US", { 
-    timeZone: "America/Caracas", 
-    year: "numeric", 
-    month: "2-digit", 
-    day: "2-digit" 
-  });
-  const [month, day, year] = formatted.split("/");
+  // Venezuela es UTC-4 fijo sin DST: evita instanciar ICU con toLocaleString en bucles
+  const caracas = new Date(date.getTime() - CARACAS_OFFSET_MS);
+  const year = caracas.getUTCFullYear();
+  const month = String(caracas.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(caracas.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
